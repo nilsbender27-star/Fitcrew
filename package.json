@@ -1,0 +1,32 @@
+{
+  "name": "fitcrew",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "deploy": "npm run build && cf deploy",
+    "db:migrate:local": "cf d1 migrations apply 11111111-2222-4333-8444-555555555555 --local",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@garmin/fitsdk": "^21.223.0",
+    "hono": "^5.0.3",
+    "jose": "^6.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.0",
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "cf": "^1.1.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

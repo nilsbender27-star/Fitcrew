@@ -1,0 +1,32 @@
+import { bindings, defineConfig, triggers } from "cf/config";
+
+export default defineConfig(({ mode }) => ({
+  worker: {
+    name: "fitcrew",
+    compatibilityDate: "2026-12-01",
+    entrypoint: "worker/index.ts",
+    assets: {
+      notFoundHandling: "single-page-application",
+      runWorkerFirst: ["/api/*"],
+    },
+    // Garmin-Sync jede Stunde zur Minute 7
+    triggers: [triggers.scheduled({ schedule: "7 * * * *" })],
+    env: {
+      // Team-Domain von Cloudflare Access, z. B. "deinteam.cloudflareaccess.com"
+      ACCESS_TEAM_DOMAIN: bindings.text(""),
+      // "Application Audience (AUD) Tag" der Access-App
+      ACCESS_AUD: bindings.text(""),
+      GARMIN_API_BASE: bindings.text(process.env.GARMIN_MOCK ?? "https://personal.connectapi.garmin.com"),
+      // 32 Byte als Base64 (openssl rand -base64 32), verschlüsselt die Garmin-Schlüssel
+      ENCRYPTION_KEY: bindings.secret(),
+      // Nur bei "npm run dev": Login ohne Cloudflare Access als diese Person
+      // (andere Personen per Header X-Dev-User). In Produktion immer leer.
+      DEV_USER_EMAIL: bindings.text(mode === "development" ? "dev@example.com" : ""),
+      DB: bindings.d1({
+        name: "fitcrew",
+        // Nach "cf d1 create" hier die echte ID eintragen
+        id: "11111111-2222-4333-8444-555555555555",
+      }),
+    },
+  },
+}));

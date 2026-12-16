@@ -1,0 +1,86 @@
+import { useState } from "react";
+import type { TabProps } from "../App";
+import { api } from "../api";
+
+export default function Profile({ me, notify, reloadMe }: TabProps) {
+  const [name, setName] = useState(me.name);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<unknown>, msg: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      notify(msg);
+      reloadMe();
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const g = me.garmin;
+  return (
+    <>
+      <form className="card" onSubmit={(e) => (e.preventDefault(), run(() => api("/me", { method: "PATCH", body: { name } }), "Name gespeichert"))}>
+        <label className="field">Dein Name (sehen deine Freunde)<input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} required /></label>
+        <div className="small muted">Angemeldet als {me.email}</div>
+        <button className="btn ghost" disabled={busy || name.trim() === me.name}>Speichern</button>
+      </form>
+
+      <div className="section">Datenquellen</div>
+      <div className="card">
+        <div className="between">
+          <div style={{ fontWeight: 600 }}>Garmin Connect</div>
+          <div className="small" style={{ fontWeight: 600, color: g.connected ? (g.lastError ? "var(--orange)" : "var(--green)") : "var(--muted)" }}>
+            {g.connected ? (g.lastError ? "Fehler" : "verbunden") : "nicht verbunden"}
+          </div>
+        </div>
+        {g.connected ? (
+          <>
+            <div className="small muted">
+              Hauptquelle für Aktivitäten, Schlaf, HRV und Body Battery. Wird stündlich abgeholt.
+              {g.lastSync && ` Letzter Sync: ${new Date(g.lastSync + "Z").toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}.`}
+            </div>
+            {g.lastError && <div className="err">{g.lastError}</div>}
+            <div className="grid2">
+              <button className="btn ghost" disabled={busy} onClick={() => run(() => api("/me/garmin/sync", { body: {} }), "Garmin synchronisiert")}>Jetzt syncen</button>
+              <button className="btn danger" disabled={busy} onClick={() => confirm("Garmin trennen? Deine bisherigen Daten bleiben.") && run(() => api("/me/garmin", { method: "DELETE" }), "Garmin getrennt")}>Trennen</button>
+            </div>
+          </>
+        ) : null}
+        <form
+          style={{ display: "flex", flexDirection: "column", gap: 10 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            run(async () => {
+              const r = await api<{ sync: { error?: string } }>("/me/garmin", { method: "PUT", body: { apiKey: key.trim() } });
+              setKey("");
+              if (r.sync?.error) throw new Error("Verbunden, aber der erste Sync ging schief: " + r.sync.error);
+            }, "Garmin verbunden");
+          }}
+        >
+          <div className="small muted" style={{ lineHeight: 1.45 }}>
+            {g.connected ? "Neuen Schlüssel eintragen, wenn der alte abläuft:" : "So geht's:"} In Garmin Connect unter Einstellungen den persönlichen API-Schlüssel (Personal API Key) erzeugen,
+            Laufzeit wählen und den Schlüssel hier einfügen. Er wird verschlüsselt gespeichert.
+          </div>
+          <label className="field">Persönlicher Garmin-API-Schlüssel
+            <input className="input" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} required />
+          </label>
+          <button className="btn" disabled={busy || !key.trim()}>{busy ? "Prüfe …" : g.connected ? "Schlüssel ersetzen" : "Garmin verbinden"}</button>
+        </form>
+      </div>
+      <div className="card">
+        <div className="between"><div style={{ fontWeight: 600 }}>Datei-Upload</div><div className="small muted">immer möglich</div></div>
+        <div className="small muted" style={{ lineHeight: 1.45 }}>
+          .fit oder .gpx von jeder Uhr oder App hochladen, im Feed über „Aktivität hochladen“. Das ist der Weg für Freunde ohne Garmin.
+        </div>
+      </div>
+      <div className="card">
+        <div className="between"><div style={{ fontWeight: 600 }}>Strava</div><div className="small muted">noch nicht eingebaut</div></div>
+        <div className="small muted" style={{ lineHeight: 1.45 }}>
+          Strava erlaubt fremden Apps nur, deine Daten dir selbst zu zeigen, nicht deinen Freunden. Deshalb ist Strava hier bewusst nicht die Quelle für den Feed.
+        </div>
+      </div>
+    </>
+  );
+}

@@ -1,1 +1,76 @@
-# Fitcrew
+# FitCrew
+
+Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquelle für die Daten. Alles läuft auf Cloudflare, und für eine Handvoll Leute reicht der kostenlose Plan.
+
+**Was drin ist**
+
+- **Feed:** Aktivitäten der Crew mit Streckenbild, Reaktionen (Kudos, Stark, Respekt), Kommentaren und einem Wochenrückblick
+- **Duelle:** Kilometer pro Woche, Höhenmeter pro Monat, Schlaf-Challenge, dazu Serien, Abzeichen und geschätzte Bestzeiten
+- **Plan:** eigene Einheiten pro Woche, Ziele (auch gemeinsam mit Freunden), ein Coach, der nach kurzen Nächten oder niedriger HRV harte Einheiten verschiebt, und ein Kraft-Log mit Sätzen, Wiederholungen und Gewicht
+- **Garmin:** Erholungs-Check aus Schlaf, HRV, Body Battery und Stress, außerdem Schlafphasen, 7 Nächte Schlafdauer und Wochenkilometer
+- **Freunde:** Einladungscode, Anfragen, und pro Freund legst du fest, was er sieht (Aktivitäten, Plan, Kraft, Garmin-Werte, Schlaf). Garmin-Werte und Schlaf sind am Anfang privat.
+- **Profil:** Garmin verbinden, Upload von .fit- und .gpx-Dateien für Freunde ohne Garmin
+
+## Aufbau
+
+| Teil | Technik |
+| --- | --- |
+| Oberfläche | React, Vite, als App auf den Homescreen legbar (`src/`) |
+| API und Sync | Cloudflare Worker mit Hono (`worker/`) |
+| Datenbank | Cloudflare D1 (`migrations/`) |
+| Garmin-Sync | Cron Trigger, stündlich zur Minute 7 (`worker/garmin.ts`) |
+| Login | Cloudflare Access vor der ganzen App (`worker/auth.ts`) |
+| Rechenlogik | Erholung, Coach, Serien, Abzeichen, Duelle (`shared/logic.ts`) |
+
+Dateien (.fit, .gpx) werden im Browser gelesen. Der Worker muss also nichts parsen und bleibt im Free-Plan unter der Grenze von 10 ms CPU pro Aufruf.
+
+## Garmin
+
+Seit Oktober 2026 gibt es die **Garmin Connect Personal API**. Jeder erzeugt in Garmin Connect unter den Kontoeinstellungen einen eigenen Schlüssel. Die Laufzeit wählst du selbst, von 30 Tagen bis zu einem Jahr. Den Schlüssel trägst du in der App unter Profil ein. Er wird mit AES-GCM verschlüsselt in D1 gespeichert, und der Worker tauscht ihn gegen ein Zugriffstoken, das bis zu 24 Stunden gilt.
+
+Bitte beachten:
+
+- Die Endpunkte stammen aus Garmins Python-Client ([garmin/connect-personal-api-python](https://github.com/garmin/connect-personal-api-python)). Die Feldnamen der Antworten sind dort nicht beschrieben. `worker/garmin.ts` liest deshalb mehrere übliche Namen, ist aber **noch nicht mit einem echten Schlüssel getestet**. Kommt ein Wert leer an, steht in `garmin_last_error` oder in den Worker-Logs, was fehlt.
+- Garmin beschreibt die Personal API als Zugang zu den eigenen Daten, nicht für Apps mit vielen Nutzern. Hier holt jeder seine eigenen Daten mit seinem eigenen Schlüssel und gibt sie selbst für Freunde frei. Ob das für Garmin in Ordnung ist, entscheidest du selbst.
+- Workouts auf die Uhr schicken geht mit der Personal API nicht.
+
+**Strava** ist absichtlich nicht als Quelle eingebaut: Nach Stravas API-Regeln darf eine fremde App die Daten einer Person nur ihr selbst zeigen, nicht ihren Freunden.
+
+## Lokal starten
+
+```bash
+npm install
+cp .dev.vars.example .dev.vars        # ENCRYPTION_KEY eintragen: openssl rand -base64 32
+npm run db:migrate:local
+npm run dev
+```
+
+Lokal bist du ohne Login automatisch `dev@example.com`. Andere Personen spielst du mit dem Header `X-Dev-User: max@example.com` nach. Diese Abkürzung gibt es nur bei `npm run dev`.
+
+Garmin lokal gegen einen eigenen Test-Server: `GARMIN_MOCK=http://127.0.0.1:5299 npm run dev`.
+
+Tests: `npm test`. Typprüfung: `npm run typecheck`.
+
+## Auf Cloudflare bringen
+
+Du brauchst einen kostenlosen Cloudflare-Account.
+
+1. **Anmelden:** `npx cf auth login`
+2. **Datenbank anlegen:** `npx cf d1 create --name fitcrew --jurisdiction eu`. Die ausgegebene ID trägst du in `cloudflare.config.ts` bei `DB` → `id` ein.
+3. **Tabellen anlegen:** `npx cf d1 migrations apply <DEINE_D1_ID>`
+4. **Hochladen:** `npm run deploy`. Danach läuft die App unter `https://fitcrew.<dein-name>.workers.dev`.
+5. **Schlüssel setzen:** `npx cf workers secrets update ENCRYPTION_KEY --worker fitcrew --text "$(openssl rand -base64 32)"`. Diesen Wert danach nicht mehr ändern, sonst lassen sich die gespeicherten Garmin-Schlüssel nicht mehr entschlüsseln.
+6. **Login einrichten (Cloudflare Access):**
+   - Im Cloudflare-Dashboard unter **Zero Trust** einmal ein Team anlegen. Der Free-Plan reicht für bis zu 50 Personen.
+   - Unter **Access → Applications** eine *Self-hosted*-App für die Adresse aus Schritt 4 anlegen.
+   - Als Regel *Allow* mit den E-Mail-Adressen von dir und deinen Freunden. Zum Anmelden reicht dann ein Einmal-Code per E-Mail.
+   - Aus der App den **Application Audience (AUD) Tag** kopieren. In `cloudflare.config.ts` trägst du ihn bei `ACCESS_AUD` ein und bei `ACCESS_TEAM_DOMAIN` deine Team-Domain (`<team>.cloudflareaccess.com`). Danach `npm run deploy` wiederholen.
+7. Auf dem Handy die Adresse öffnen und über „Zum Home-Bildschirm“ wie eine App ablegen.
+
+Ohne `ACCESS_AUD` lässt der Worker in Produktion niemanden rein.
+
+Einen neuen Freund lädst du so ein: Erst seine E-Mail in der Access-Regel freigeben, dann schickst du ihm deinen Einladungscode aus dem Tab Freunde.
+
+## Kosten (Free-Plan, Stand Dezember 2026)
+
+Workers: 100.000 Anfragen am Tag, 10 ms CPU pro Aufruf. D1: 5 GB Speicher, 5 Mio. gelesene und 100.000 geschriebene Zeilen am Tag. Für drei Leute ist das weit mehr als genug.

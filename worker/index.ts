@@ -1,0 +1,660 @@
+import { Hono } from "hono";
+import {
+  SHARE_CATEGORIES, SHARE_DEFAULTS, activeDays, addDays, badges, bestEfforts, coachSuggestion, isoDate, leaderboard,
+  monthStart, recovery, simplifyRoute, streak, sumBy, weekStart,
+  type ActivityLite, type DailyMetrics, type SessionLite, type ShareCategory,
+} from "../shared/logic";
+import { requireUser } from "./auth";
+import { encrypt } from "./crypto";
+import type { AppEnv, Env, User } from "./env";
+import { GarminError, exchangeKey, syncAll, syncUser } from "./garmin";
+
+const app = new Hono<AppEnv>().basePath("/api");
+app.use("*", requireUser);
+
+app.onError((err, c) => {
+  if (err instanceof HttpError) return c.json({ error: err.message }, err.status as 400);
+  if (err instanceof GarminError) return c.json({ error: err.message }, 502);
+  console.error(err);
+  return c.json({ error: "Serverfehler" }, 500);
+});
+
+class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+const today = () => isoDate(new Date());
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function str(v: unknown, field: string, max = 200, required = true): string | null {
+  if (v == null || v === "") {
+    if (required) throw new HttpError(400, `${field} fehlt`);
+    return null;
+  }
+  if (typeof v !== "string") throw new HttpError(400, `${field} ist ungültig`);
+  const t = v.trim();
+  if (required && !t) throw new HttpError(400, `${field} fehlt`);
+  return t.slice(0, max);
+}
+function date(v: unknown, field = "Datum"): string {
+  if (typeof v !== "string" || !DATE_RE.test(v)) throw new HttpError(400, `${field} ist ungültig`);
+  return v;
+}
+function numIn(v: unknown, field: string, min: number, max: number): number {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < min || n > max) throw new HttpError(400, `${field} ist ungültig`);
+  return n;
+}
+async function body(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
+  try {
+    const b = await c.req.json();
+    return b && typeof b === "object" ? (b as Record<string, unknown>) : {};
+  } catch {
+    throw new HttpError(400, "Ungültige Anfrage");
+  }
+}
+
+// ---------- Sichtbarkeit ----------
+
+async function friendIds(db: D1Database, userId: number): Promise<number[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT CASE WHEN requester_id = ?1 THEN addressee_id ELSE requester_id END AS id
+       FROM friendships WHERE status = 'accepted' AND (requester_id = ?1 OR addressee_id = ?1)`,
+    )
+    .bind(userId)
+    .all<{ id: number }>();
+  return results.map((r) => r.id);
+}
+
+/** Ob `viewer` die Kategorie von `owner` sehen darf. */
+async function canSee(db: D1Database, ownerId: number, viewerId: number, cat: ShareCategory): Promise<boolean> {
+  if (ownerId === viewerId) return true;
+  const friends = await friendIds(db, viewerId);
+  if (!friends.includes(ownerId)) return false;
+  const row = await db
+    .prepare("SELECT allowed FROM shares WHERE owner_id = ? AND viewer_id = ? AND category = ?")
+    .bind(ownerId, viewerId, cat)
+    .first<{ allowed: number }>();
+  return row ? !!row.allowed : SHARE_DEFAULTS[cat];
+}
+
+/** Alle Nutzer, deren Kategorie `viewer` sehen darf (inkl. sich selbst). */
+async function visibleOwners(db: D1Database, viewerId: number, cat: ShareCategory): Promise<number[]> {
+  const friends = await friendIds(db, viewerId);
+  if (!friends.length) return [viewerId];
+  const { results } = await db
+    .prepare(`SELECT owner_id, allowed FROM shares WHERE viewer_id = ? AND category = ? AND owner_id IN (${friends.map(() => "?").join(",")})`)
+    .bind(viewerId, cat, ...friends)
+    .all<{ owner_id: number; allowed: number }>();
+  const explicit = new Map(results.map((r) => [r.owner_id, !!r.allowed]));
+  return [viewerId, ...friends.filter((f) => explicit.get(f) ?? SHARE_DEFAULTS[cat])];
+}
+
+const inList = (ids: number[]) => ids.map(() => "?").join(",");
+
+async function usersById(db: D1Database, ids: number[]): Promise<Map<number, { id: number; name: string }>> {
+  if (!ids.length) return new Map();
+  const { results } = await db.prepare(`SELECT id, name FROM users WHERE id IN (${inList(ids)})`).bind(...ids).all<{ id: number; name: string }>();
+  return new Map(results.map((u) => [u.id, u]));
+}
+
+// ---------- Ich ----------
+
+app.get("/me", (c) => {
+  const u = c.get("user");
+  return c.json({
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    inviteCode: u.invite_code,
+    garmin: { connected: !!u.garmin_key_enc, lastSync: u.garmin_last_sync, lastError: u.garmin_last_error },
+  });
+});
+
+app.patch("/me", async (c) => {
+  const b = await body(c);
+  const name = str(b.name, "Name", 40)!;
+  await c.env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(name, c.get("user").id).run();
+  return c.json({ ok: true });
+});
+
+app.put("/me/garmin", async (c) => {
+  const b = await body(c);
+  const key = str(b.apiKey, "Garmin-Schlüssel", 2000)!;
+  const u = c.get("user");
+  const { token, exp } = await exchangeKey(c.env, key); // prüft den Schlüssel sofort
+  await c.env.DB.prepare("UPDATE users SET garmin_key_enc = ?, garmin_token_enc = ?, garmin_token_exp = ?, garmin_last_error = NULL WHERE id = ?")
+    .bind(await encrypt(c.env.ENCRYPTION_KEY, key), await encrypt(c.env.ENCRYPTION_KEY, token), exp, u.id)
+    .run();
+  const fresh = (await c.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(u.id).first<User>())!;
+  const result = await syncUser(c.env, fresh, 7).catch((e) => ({ error: String(e?.message ?? e) }));
+  return c.json({ ok: true, sync: result });
+});
+
+app.delete("/me/garmin", async (c) => {
+  await c.env.DB.prepare("UPDATE users SET garmin_key_enc = NULL, garmin_token_enc = NULL, garmin_token_exp = NULL WHERE id = ?")
+    .bind(c.get("user").id)
+    .run();
+  return c.json({ ok: true });
+});
+
+app.post("/me/garmin/sync", async (c) => {
+  const u = c.get("user");
+  if (!u.garmin_key_enc) throw new HttpError(400, "Garmin ist nicht verbunden");
+  return c.json(await syncUser(c.env, u, 3));
+});
+
+// ---------- Freunde ----------
+
+app.get("/friends", async (c) => {
+  const u = c.get("user");
+  const db = c.env.DB;
+  const { results } = await db
+    .prepare(
+      `SELECT f.id AS fid, f.status, f.requester_id, u.id, u.name, u.garmin_key_enc IS NOT NULL AS garmin
+       FROM friendships f JOIN users u ON u.id = CASE WHEN f.requester_id = ?1 THEN f.addressee_id ELSE f.requester_id END
+       WHERE f.requester_id = ?1 OR f.addressee_id = ?1`,
+    )
+    .bind(u.id)
+    .all<{ fid: number; status: string; requester_id: number; id: number; name: string; garmin: number }>();
+  const { results: shares } = await db
+    .prepare("SELECT viewer_id, category, allowed FROM shares WHERE owner_id = ?")
+    .bind(u.id)
+    .all<{ viewer_id: number; category: ShareCategory; allowed: number }>();
+  const shareMap = (viewer: number) =>
+    Object.fromEntries(
+      SHARE_CATEGORIES.map((cat) => {
+        const r = shares.find((s) => s.viewer_id === viewer && s.category === cat);
+        return [cat, r ? !!r.allowed : SHARE_DEFAULTS[cat]];
+      }),
+    );
+  return c.json({
+    inviteCode: u.invite_code,
+    friends: results.filter((r) => r.status === "accepted").map((r) => ({ id: r.id, name: r.name, garmin: !!r.garmin, shares: shareMap(r.id) })),
+    incoming: results.filter((r) => r.status === "pending" && r.requester_id !== u.id).map((r) => ({ id: r.id, name: r.name })),
+    outgoing: results.filter((r) => r.status === "pending" && r.requester_id === u.id).map((r) => ({ id: r.id, name: r.name })),
+  });
+});
+
+app.post("/friends/request", async (c) => {
+  const b = await body(c);
+  const code = str(b.code, "Code", 20)!.toUpperCase();
+  const u = c.get("user");
+  const other = await c.env.DB.prepare("SELECT id, name FROM users WHERE invite_code = ?").bind(code).first<{ id: number; name: string }>();
+  if (!other) throw new HttpError(404, "Diesen Code gibt es nicht");
+  if (other.id === u.id) throw new HttpError(400, "Das ist dein eigener Code");
+  const existing = await c.env.DB.prepare(
+    "SELECT * FROM friendships WHERE (requester_id = ?1 AND addressee_id = ?2) OR (requester_id = ?2 AND addressee_id = ?1)",
+  )
+    .bind(u.id, other.id)
+    .first<{ id: number; status: string; requester_id: number }>();
+  if (existing) {
+    // Hat die andere Person schon angefragt, gilt die eigene Anfrage als Annahme.
+    if (existing.status === "pending" && existing.requester_id === other.id) {
+      await c.env.DB.prepare("UPDATE friendships SET status = 'accepted' WHERE id = ?").bind(existing.id).run();
+      return c.json({ ok: true, status: "accepted", name: other.name });
+    }
+    return c.json({ ok: true, status: existing.status, name: other.name });
+  }
+  await c.env.DB.prepare("INSERT INTO friendships (requester_id, addressee_id, status) VALUES (?, ?, 'pending')").bind(u.id, other.id).run();
+  return c.json({ ok: true, status: "pending", name: other.name });
+});
+
+app.post("/friends/:id/accept", async (c) => {
+  const other = Number(c.req.param("id"));
+  const r = await c.env.DB.prepare("UPDATE friendships SET status = 'accepted' WHERE requester_id = ? AND addressee_id = ? AND status = 'pending'")
+    .bind(other, c.get("user").id)
+    .run();
+  if (!r.meta.changes) throw new HttpError(404, "Keine offene Anfrage");
+  return c.json({ ok: true });
+});
+
+app.delete("/friends/:id", async (c) => {
+  const other = Number(c.req.param("id"));
+  const me = c.get("user").id;
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM friendships WHERE (requester_id = ?1 AND addressee_id = ?2) OR (requester_id = ?2 AND addressee_id = ?1)").bind(me, other),
+    c.env.DB.prepare("DELETE FROM shares WHERE (owner_id = ?1 AND viewer_id = ?2) OR (owner_id = ?2 AND viewer_id = ?1)").bind(me, other),
+    c.env.DB.prepare("DELETE FROM plan_members WHERE user_id = ?2 AND plan_id IN (SELECT id FROM plans WHERE owner_id = ?1)").bind(me, other),
+    c.env.DB.prepare("DELETE FROM plan_members WHERE user_id = ?1 AND plan_id IN (SELECT id FROM plans WHERE owner_id = ?2)").bind(me, other),
+  ]);
+  return c.json({ ok: true });
+});
+
+app.put("/friends/:id/shares", async (c) => {
+  const other = Number(c.req.param("id"));
+  const b = await body(c);
+  const cat = b.category as ShareCategory;
+  if (!SHARE_CATEGORIES.includes(cat)) throw new HttpError(400, "Kategorie ist ungültig");
+  const me = c.get("user").id;
+  if (!(await friendIds(c.env.DB, me)).includes(other)) throw new HttpError(404, "Nicht befreundet");
+  await c.env.DB.prepare(
+    "INSERT INTO shares (owner_id, viewer_id, category, allowed) VALUES (?, ?, ?, ?) ON CONFLICT (owner_id, viewer_id, category) DO UPDATE SET allowed = excluded.allowed",
+  )
+    .bind(me, other, cat, b.allowed ? 1 : 0)
+    .run();
+  return c.json({ ok: true });
+});
+
+// ---------- Feed, Reaktionen, Kommentare ----------
+
+type ActivityRow = ActivityLite & {
+  id: number; source: string; title: string; device: string | null; avg_hr: number | null; calories: number | null; route: string | null;
+};
+
+app.get("/feed", async (c) => {
+  const me = c.get("user").id;
+  const db = c.env.DB;
+  const owners = await visibleOwners(db, me, "activities");
+  const since = addDays(today(), -30);
+  const { results: acts } = await db
+    .prepare(`SELECT * FROM activities WHERE user_id IN (${inList(owners)}) AND start_time >= ? ORDER BY start_time DESC LIMIT 60`)
+    .bind(...owners, since)
+    .all<ActivityRow>();
+  const ids = acts.map((a) => a.id);
+  const users = await usersById(db, owners);
+  let reactions: { activity_id: number; user_id: number; kind: string }[] = [];
+  let comments: { id: number; activity_id: number; user_id: number; text: string; created_at: string }[] = [];
+  if (ids.length) {
+    reactions = (await db.prepare(`SELECT * FROM reactions WHERE activity_id IN (${inList(ids)})`).bind(...ids).all<(typeof reactions)[number]>()).results;
+    comments = (await db.prepare(`SELECT * FROM comments WHERE activity_id IN (${inList(ids)}) ORDER BY created_at`).bind(...ids).all<(typeof comments)[number]>()).results;
+  }
+  const commenterIds = [...new Set(comments.map((x) => x.user_id))].filter((id) => !users.has(id));
+  const more = await usersById(db, commenterIds);
+  const nameOf = (id: number) => users.get(id)?.name ?? more.get(id)?.name ?? "Jemand";
+
+  // Wochenrückblick: letzte volle Woche (Mo bis So)
+  const lastWeekStart = addDays(weekStart(today()), -7);
+  const lastWeekEnd = addDays(lastWeekStart, 6);
+  const { results: weekActs } = await db
+    .prepare(`SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id IN (${inList(owners)}) AND start_time >= ? AND start_time < ?`)
+    .bind(...owners, lastWeekStart, addDays(lastWeekEnd, 1))
+    .all<ActivityLite>();
+  const km = sumBy(weekActs, lastWeekStart, lastWeekEnd, "distance_m");
+  const hm = sumBy(weekActs, lastWeekStart, lastWeekEnd, "elevation_gain_m");
+  const totalKm = [...km.values()].reduce((a, b) => a + b, 0) / 1000;
+  const topKm = leaderboard(owners, km)[0];
+  const topHm = leaderboard(owners, hm)[0];
+
+  return c.json({
+    recap: weekActs.length
+      ? {
+          from: lastWeekStart,
+          to: lastWeekEnd,
+          totalKm: Math.round(totalKm),
+          count: weekActs.length,
+          topKm: topKm && topKm.value > 0 ? { name: nameOf(topKm.user_id), km: Math.round(topKm.value / 1000) } : null,
+          topHm: topHm && topHm.value > 0 ? { name: nameOf(topHm.user_id), hm: Math.round(topHm.value) } : null,
+        }
+      : null,
+    activities: acts.map((a) => ({
+      id: a.id,
+      user: { id: a.user_id, name: nameOf(a.user_id) },
+      mine: a.user_id === me,
+      source: a.source,
+      type: a.type,
+      title: a.title,
+      device: a.device,
+      startTime: a.start_time,
+      durationS: a.duration_s,
+      distanceM: a.distance_m,
+      elevationM: a.elevation_gain_m,
+      avgHr: a.avg_hr,
+      route: a.route ? JSON.parse(a.route) : null,
+      reactions: ["kudos", "strong", "respect"].map((kind) => ({
+        kind,
+        count: reactions.filter((r) => r.activity_id === a.id && r.kind === kind).length,
+        mine: reactions.some((r) => r.activity_id === a.id && r.kind === kind && r.user_id === me),
+      })),
+      comments: comments.filter((x) => x.activity_id === a.id).map((x) => ({ id: x.id, name: nameOf(x.user_id), mine: x.user_id === me, text: x.text })),
+    })),
+  });
+});
+
+async function visibleActivity(c: { env: Env; get: (k: "user") => User }, id: number): Promise<ActivityRow> {
+  const a = await c.env.DB.prepare("SELECT * FROM activities WHERE id = ?").bind(id).first<ActivityRow>();
+  if (!a || !(await canSee(c.env.DB, a.user_id, c.get("user").id, "activities"))) throw new HttpError(404, "Aktivität nicht gefunden");
+  return a;
+}
+
+app.post("/activities", async (c) => {
+  const b = await body(c);
+  const me = c.get("user").id;
+  const type = str(b.type, "Art", 20)!;
+  if (!["run", "ride", "swim", "strength", "walk", "hike", "other"].includes(type)) throw new HttpError(400, "Art ist ungültig");
+  const start = new Date(String(b.startTime));
+  if (isNaN(start.getTime())) throw new HttpError(400, "Startzeit ist ungültig");
+  let route: string | null = null;
+  if (Array.isArray(b.route) && b.route.length > 1) {
+    const pts = (b.route as unknown[])
+      .filter((p): p is [number, number] => Array.isArray(p) && p.length >= 2 && typeof p[0] === "number" && typeof p[1] === "number")
+      .map(([la, lo]) => [la, lo] as [number, number]);
+    route = JSON.stringify(simplifyRoute(pts, 200));
+  }
+  const source = b.source === "upload" ? "upload" : "manual";
+  const res = await c.env.DB.prepare(
+    `INSERT INTO activities (user_id, source, external_id, type, title, device, start_time, duration_s, distance_m, elevation_gain_m, avg_hr, route)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+  )
+    .bind(
+      me, source, crypto.randomUUID(), type, str(b.title, "Titel", 120)!, str(b.device, "Gerät", 60, false),
+      start.toISOString(),
+      b.durationS == null ? null : Math.round(numIn(b.durationS, "Dauer", 0, 7 * 86400)),
+      b.distanceM == null ? null : numIn(b.distanceM, "Distanz", 0, 2_000_000),
+      b.elevationM == null ? null : numIn(b.elevationM, "Höhenmeter", 0, 20_000),
+      b.avgHr == null ? null : Math.round(numIn(b.avgHr, "Puls", 20, 250)),
+      route,
+    )
+    .first<{ id: number }>();
+  return c.json({ id: res!.id });
+});
+
+app.delete("/activities/:id", async (c) => {
+  const r = await c.env.DB.prepare("DELETE FROM activities WHERE id = ? AND user_id = ?").bind(Number(c.req.param("id")), c.get("user").id).run();
+  if (!r.meta.changes) throw new HttpError(404, "Aktivität nicht gefunden");
+  return c.json({ ok: true });
+});
+
+app.post("/activities/:id/reactions", async (c) => {
+  const a = await visibleActivity(c, Number(c.req.param("id")));
+  const b = await body(c);
+  const kind = String(b.kind);
+  if (!["kudos", "strong", "respect"].includes(kind)) throw new HttpError(400, "Reaktion ist ungültig");
+  const me = c.get("user").id;
+  const del = await c.env.DB.prepare("DELETE FROM reactions WHERE activity_id = ? AND user_id = ? AND kind = ?").bind(a.id, me, kind).run();
+  if (!del.meta.changes) await c.env.DB.prepare("INSERT INTO reactions (activity_id, user_id, kind) VALUES (?, ?, ?)").bind(a.id, me, kind).run();
+  return c.json({ ok: true, on: !del.meta.changes });
+});
+
+app.post("/activities/:id/comments", async (c) => {
+  const a = await visibleActivity(c, Number(c.req.param("id")));
+  const b = await body(c);
+  await c.env.DB.prepare("INSERT INTO comments (activity_id, user_id, text) VALUES (?, ?, ?)").bind(a.id, c.get("user").id, str(b.text, "Kommentar", 500)).run();
+  return c.json({ ok: true });
+});
+
+app.delete("/comments/:id", async (c) => {
+  await c.env.DB.prepare("DELETE FROM comments WHERE id = ? AND user_id = ?").bind(Number(c.req.param("id")), c.get("user").id).run();
+  return c.json({ ok: true });
+});
+
+// ---------- Garmin-Werte, Schlaf, Erholung ----------
+
+async function metricsFor(db: D1Database, userId: number, days: number): Promise<DailyMetrics[]> {
+  const { results } = await db
+    .prepare("SELECT * FROM daily_metrics WHERE user_id = ? AND date >= ? ORDER BY date")
+    .bind(userId, addDays(today(), -(days - 1)))
+    .all<DailyMetrics>();
+  return results;
+}
+
+app.get("/health", async (c) => {
+  const me = c.get("user").id;
+  const metrics = await metricsFor(c.env.DB, me, 56);
+  const latest = metrics.length ? metrics[metrics.length - 1] : null;
+  const hrvHist = metrics.slice(-15, -1).map((m) => m.hrv_avg ?? 0);
+  const { results: acts } = await c.env.DB.prepare("SELECT start_time, distance_m, type FROM activities WHERE user_id = ? AND type = 'run' AND start_time >= ?")
+    .bind(me, addDays(weekStart(today()), -49))
+    .all<{ start_time: string; distance_m: number | null }>();
+  const weeks = Array.from({ length: 8 }, (_, i) => {
+    const from = addDays(weekStart(today()), -7 * (7 - i));
+    const to = addDays(from, 6);
+    return { from, km: Math.round(acts.filter((a) => a.start_time.slice(0, 10) >= from && a.start_time.slice(0, 10) <= to).reduce((s, a) => s + (a.distance_m ?? 0), 0) / 100) / 10 };
+  });
+  return c.json({ latest, recovery: recovery(latest, hrvHist), nights: metrics.slice(-7), weeks });
+});
+
+// ---------- Profil eines Freundes ----------
+
+app.get("/users/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const me = c.get("user").id;
+  const db = c.env.DB;
+  if (id !== me && !(await friendIds(db, me)).includes(id)) throw new HttpError(404, "Nicht gefunden");
+  const u = await db.prepare("SELECT id, name, garmin_key_enc IS NOT NULL AS garmin FROM users WHERE id = ?").bind(id).first<{ id: number; name: string; garmin: number }>();
+  const see = Object.fromEntries(await Promise.all(SHARE_CATEGORIES.map(async (cat) => [cat, await canSee(db, id, me, cat)] as const)));
+  const year = today().slice(0, 4);
+  const out: Record<string, unknown> = { id, name: u!.name, garmin: !!u!.garmin, visible: see };
+  if (see.activities) {
+    const { results: acts } = await db.prepare("SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id = ?").bind(id).all<ActivityLite>();
+    const metrics = see.garmin || see.sleep ? await metricsFor(db, id, 365) : [];
+    const yearActs = acts.filter((a) => a.start_time.startsWith(year));
+    out.stats = {
+      yearKm: Math.round(yearActs.reduce((s, a) => s + (a.distance_m ?? 0), 0) / 1000),
+      yearCount: yearActs.length,
+      streak: streak(activeDays(acts, metrics), today()),
+    };
+    out.best = bestEfforts(acts);
+    out.badges = badges(acts, metrics);
+  }
+  if (see.garmin || see.sleep) {
+    const m = await metricsFor(db, id, 15);
+    const latest = m.length ? m[m.length - 1] : null;
+    out.health = {
+      recovery: see.garmin ? recovery(latest, m.slice(0, -1).map((x) => x.hrv_avg ?? 0)) : null,
+      latest: latest && {
+        date: latest.date,
+        ...(see.garmin ? { steps: latest.steps, resting_hr: latest.resting_hr, body_battery_high: latest.body_battery_high, hrv_avg: latest.hrv_avg } : {}),
+        ...(see.sleep ? { sleep_s: latest.sleep_s, sleep_score: latest.sleep_score } : {}),
+      },
+    };
+  }
+  if (see.plan) {
+    const ws = weekStart(today());
+    out.sessions = (await db.prepare("SELECT id, date, kind, title, detail, done FROM sessions WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date").bind(id, ws, addDays(ws, 6)).all()).results;
+  }
+  if (see.strength) {
+    out.exercises = (await db.prepare("SELECT date, name, sets, reps, weight_kg, done_sets FROM exercises WHERE user_id = ? AND date >= ? ORDER BY date DESC LIMIT 20").bind(id, addDays(today(), -14)).all()).results;
+  }
+  return c.json(out);
+});
+
+// ---------- Plan, Einheiten, Coach ----------
+
+app.get("/plan", async (c) => {
+  const me = c.get("user").id;
+  const db = c.env.DB;
+  const ws = weekStart(c.req.query("week") && DATE_RE.test(c.req.query("week")!) ? c.req.query("week")! : today());
+  const we = addDays(ws, 6);
+  const { results: sessions } = await db
+    .prepare("SELECT * FROM sessions WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date, id")
+    .bind(me, ws, we)
+    .all<SessionLite & { plan_id: number | null; coach_note: string | null }>();
+  const { results: plans } = await db
+    .prepare(
+      `SELECT p.* FROM plans p WHERE p.owner_id = ?1
+       UNION SELECT p.* FROM plans p JOIN plan_members m ON m.plan_id = p.id WHERE m.user_id = ?1 ORDER BY id DESC`,
+    )
+    .bind(me)
+    .all<{ id: number; owner_id: number; title: string; goal: string | null; goal_date: string | null }>();
+  const planOut = [];
+  for (const p of plans) {
+    const { results: members } = await db
+      .prepare(`SELECT u.id, u.name FROM users u WHERE u.id = ?1 OR u.id IN (SELECT user_id FROM plan_members WHERE plan_id = ?2)`)
+      .bind(p.owner_id, p.id)
+      .all<{ id: number; name: string }>();
+    const { results: prog } = await db
+      .prepare("SELECT user_id, COUNT(*) AS total, SUM(done) AS done FROM sessions WHERE plan_id = ? AND date >= ? AND date <= ? GROUP BY user_id")
+      .bind(p.id, ws, we)
+      .all<{ user_id: number; total: number; done: number }>();
+    planOut.push({
+      ...p,
+      mine: p.owner_id === me,
+      members: members.map((m) => {
+        const pr = prog.find((x) => x.user_id === m.id);
+        return { id: m.id, name: m.name, done: pr?.done ?? 0, total: pr?.total ?? 0 };
+      }),
+    });
+  }
+  const metrics = await metricsFor(db, me, 15);
+  const coach = coachSuggestion(today(), metrics, sessions, metrics.slice(0, -1).map((m) => m.hrv_avg ?? 0));
+  return c.json({ weekStart: ws, sessions, plans: planOut, coach });
+});
+
+app.post("/sessions", async (c) => {
+  const b = await body(c);
+  const me = c.get("user").id;
+  let planId: number | null = null;
+  if (b.planId != null) {
+    planId = Number(b.planId);
+    const ok = await c.env.DB.prepare("SELECT 1 FROM plans WHERE id = ?1 AND (owner_id = ?2 OR id IN (SELECT plan_id FROM plan_members WHERE user_id = ?2))").bind(planId, me).first();
+    if (!ok) throw new HttpError(404, "Plan nicht gefunden");
+  }
+  const r = await c.env.DB.prepare("INSERT INTO sessions (user_id, plan_id, date, kind, title, detail) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
+    .bind(me, planId, date(b.date), str(b.kind, "Art", 20), str(b.title, "Titel", 120), str(b.detail, "Details", 300, false))
+    .first<{ id: number }>();
+  return c.json({ id: r!.id });
+});
+
+app.patch("/sessions/:id", async (c) => {
+  const b = await body(c);
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  if ("done" in b) (sets.push("done = ?"), vals.push(b.done ? 1 : 0));
+  if ("title" in b) (sets.push("title = ?"), vals.push(str(b.title, "Titel", 120)));
+  if ("detail" in b) (sets.push("detail = ?"), vals.push(str(b.detail, "Details", 300, false)));
+  if ("date" in b) (sets.push("date = ?"), vals.push(date(b.date)));
+  if ("kind" in b) (sets.push("kind = ?"), vals.push(str(b.kind, "Art", 20)));
+  if (!sets.length) throw new HttpError(400, "Nichts zu ändern");
+  const r = await c.env.DB.prepare(`UPDATE sessions SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).bind(...vals, Number(c.req.param("id")), c.get("user").id).run();
+  if (!r.meta.changes) throw new HttpError(404, "Einheit nicht gefunden");
+  return c.json({ ok: true });
+});
+
+app.delete("/sessions/:id", async (c) => {
+  await c.env.DB.prepare("DELETE FROM sessions WHERE id = ? AND user_id = ?").bind(Number(c.req.param("id")), c.get("user").id).run();
+  return c.json({ ok: true });
+});
+
+app.post("/coach/apply", async (c) => {
+  const me = c.get("user").id;
+  const db = c.env.DB;
+  const ws = weekStart(today());
+  const { results: sessions } = await db.prepare("SELECT * FROM sessions WHERE user_id = ? AND date >= ? AND date <= ?").bind(me, ws, addDays(ws, 13)).all<SessionLite & { plan_id: number | null }>();
+  const metrics = await metricsFor(db, me, 15);
+  const s = coachSuggestion(today(), metrics, sessions, metrics.slice(0, -1).map((m) => m.hrv_avg ?? 0));
+  if (!s) throw new HttpError(409, "Gerade gibt es keinen Vorschlag");
+  const planId = sessions.find((x) => x.id === s.sessionId)?.plan_id ?? null;
+  await db.batch([
+    db.prepare("UPDATE sessions SET date = ?, coach_note = 'vom Coach verschoben' WHERE id = ? AND user_id = ?").bind(s.moveTo, s.sessionId, me),
+    db.prepare("INSERT INTO sessions (user_id, plan_id, date, kind, title, detail, coach_note) VALUES (?, ?, ?, ?, ?, ?, 'vom Coach eingefügt')")
+      .bind(me, planId, s.easy.date, s.easy.kind, s.easy.title, s.easy.detail),
+  ]);
+  return c.json({ ok: true });
+});
+
+app.post("/plans", async (c) => {
+  const b = await body(c);
+  const me = c.get("user").id;
+  const members = Array.isArray(b.memberIds) ? (b.memberIds as unknown[]).map(Number) : [];
+  const friends = await friendIds(c.env.DB, me);
+  if (members.some((m) => !friends.includes(m))) throw new HttpError(400, "Nur Freunde können mitmachen");
+  const p = await c.env.DB.prepare("INSERT INTO plans (owner_id, title, goal, goal_date) VALUES (?, ?, ?, ?) RETURNING id")
+    .bind(me, str(b.title, "Titel", 120), str(b.goal, "Ziel", 200, false), b.goalDate ? date(b.goalDate, "Zieldatum") : null)
+    .first<{ id: number }>();
+  if (members.length) await c.env.DB.batch(members.map((m) => c.env.DB.prepare("INSERT INTO plan_members (plan_id, user_id) VALUES (?, ?)").bind(p!.id, m)));
+  return c.json({ id: p!.id });
+});
+
+app.delete("/plans/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const me = c.get("user").id;
+  const r = await c.env.DB.prepare("DELETE FROM plans WHERE id = ? AND owner_id = ?").bind(id, me).run();
+  if (!r.meta.changes) await c.env.DB.prepare("DELETE FROM plan_members WHERE plan_id = ? AND user_id = ?").bind(id, me).run();
+  return c.json({ ok: true });
+});
+
+// ---------- Kraft-Log ----------
+
+app.get("/exercises", async (c) => {
+  const d = c.req.query("date") && DATE_RE.test(c.req.query("date")!) ? c.req.query("date")! : today();
+  const { results } = await c.env.DB.prepare("SELECT * FROM exercises WHERE user_id = ? AND date = ? ORDER BY id").bind(c.get("user").id, d).all();
+  const { results: recent } = await c.env.DB.prepare(
+    "SELECT name, MAX(weight_kg) AS best_kg, MAX(date) AS last FROM exercises WHERE user_id = ? GROUP BY name ORDER BY last DESC LIMIT 20",
+  )
+    .bind(c.get("user").id)
+    .all();
+  return c.json({ date: d, exercises: results, recent });
+});
+
+app.post("/exercises", async (c) => {
+  const b = await body(c);
+  const r = await c.env.DB.prepare("INSERT INTO exercises (user_id, date, name, sets, reps, weight_kg) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
+    .bind(c.get("user").id, date(b.date), str(b.name, "Übung", 80), Math.round(numIn(b.sets, "Sätze", 1, 30)), Math.round(numIn(b.reps, "Wiederholungen", 1, 500)), numIn(b.weightKg ?? 0, "Gewicht", 0, 1000))
+    .first<{ id: number }>();
+  return c.json({ id: r!.id });
+});
+
+app.patch("/exercises/:id", async (c) => {
+  const b = await body(c);
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  if ("doneSets" in b) (sets.push("done_sets = ?"), vals.push(Math.round(numIn(b.doneSets, "Sätze", 0, 30))));
+  if ("sets" in b) (sets.push("sets = ?"), vals.push(Math.round(numIn(b.sets, "Sätze", 1, 30))));
+  if ("reps" in b) (sets.push("reps = ?"), vals.push(Math.round(numIn(b.reps, "Wiederholungen", 1, 500))));
+  if ("weightKg" in b) (sets.push("weight_kg = ?"), vals.push(numIn(b.weightKg, "Gewicht", 0, 1000)));
+  if (!sets.length) throw new HttpError(400, "Nichts zu ändern");
+  await c.env.DB.prepare(`UPDATE exercises SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).bind(...vals, Number(c.req.param("id")), c.get("user").id).run();
+  return c.json({ ok: true });
+});
+
+app.delete("/exercises/:id", async (c) => {
+  await c.env.DB.prepare("DELETE FROM exercises WHERE id = ? AND user_id = ?").bind(Number(c.req.param("id")), c.get("user").id).run();
+  return c.json({ ok: true });
+});
+
+// ---------- Duelle, Serien, Abzeichen ----------
+
+app.get("/challenges", async (c) => {
+  const me = c.get("user").id;
+  const db = c.env.DB;
+  const actOwners = await visibleOwners(db, me, "activities");
+  const sleepOwners = await visibleOwners(db, me, "sleep");
+  const t = today();
+  const ws = weekStart(t);
+  const ms = monthStart(t);
+  const from = ws < ms ? ws : ms;
+  const { results: acts } = await db
+    .prepare(`SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id IN (${inList(actOwners)}) AND start_time >= ?`)
+    .bind(...actOwners, from)
+    .all<ActivityLite>();
+  const { results: sleep } = await db
+    .prepare(`SELECT user_id, AVG(sleep_score) AS score, AVG(sleep_s) AS secs FROM daily_metrics WHERE user_id IN (${inList(sleepOwners)}) AND date >= ? AND sleep_s IS NOT NULL GROUP BY user_id`)
+    .bind(...sleepOwners, ws)
+    .all<{ user_id: number; score: number | null; secs: number }>();
+  const users = await usersById(db, [...new Set([...actOwners, ...sleepOwners])]);
+  const named = (l: { user_id: number; value: number }[]) => l.map((x) => ({ id: x.user_id, name: users.get(x.user_id)?.name ?? "?", value: x.value, me: x.user_id === me }));
+
+  const { results: myActs } = await db.prepare("SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id = ?").bind(me).all<ActivityLite>();
+  const myMetrics = await metricsFor(db, me, 400);
+  const sleepGood = new Set(myMetrics.filter((m) => (m.sleep_s ?? 0) >= 7 * 3600).map((m) => m.date));
+  const planDays = await db.prepare("SELECT date, MIN(done) AS all_done FROM sessions WHERE user_id = ? GROUP BY date").bind(me).all<{ date: string; all_done: number }>();
+
+  return c.json({
+    challenges: [
+      { id: "km", title: "Kilometer-Duell", sub: "Diese Woche, alle Sportarten", unit: "km", rows: named(leaderboard(actOwners, sumBy(acts, ws, addDays(ws, 6), "distance_m"))).map((r) => ({ ...r, value: Math.round(r.value / 100) / 10 })) },
+      { id: "hm", title: "Höhenmeter im Monat", sub: "Seit dem 1., alle Sportarten", unit: "hm", rows: named(leaderboard(actOwners, sumBy(acts, ms, t, "elevation_gain_m"))).map((r) => ({ ...r, value: Math.round(r.value) })) },
+      {
+        id: "sleep", title: "Schlaf-Challenge", sub: "Ø Schlafscore diese Woche (nur wer Schlaf teilt)", unit: "Punkte",
+        rows: named(leaderboard(sleepOwners, new Map(sleep.map((s) => [s.user_id, Math.round(s.score ?? (s.secs / (8 * 3600)) * 90)])))).filter((r) => sleep.some((s) => s.user_id === r.id)),
+      },
+    ],
+    streaks: [
+      { id: "active", label: "Tage aktiv", days: streak(activeDays(myActs, myMetrics), t) },
+      { id: "sleep", label: "Nächte über 7 h", days: streak(sleepGood, t) },
+      { id: "plan", label: "Tage Plan erfüllt", days: streak(new Set(planDays.results.filter((d) => d.all_done).map((d) => d.date)), t) },
+    ],
+    badges: badges(myActs, myMetrics),
+    best: bestEfforts(myActs),
+  });
+});
+
+export default {
+  fetch: app.fetch,
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(syncAll(env));
+  },
+} satisfies ExportedHandler<Env>;

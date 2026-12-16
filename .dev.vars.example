@@ -1,0 +1,2 @@
+# 32 Byte als Base64, z. B. mit: openssl rand -base64 32
+ENCRYPTION_KEY=
