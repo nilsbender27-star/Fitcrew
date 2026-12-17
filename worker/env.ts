@@ -6,6 +6,8 @@ export type Env = {
   GARMIN_API_BASE: string;
   ENCRYPTION_KEY: string;
   DEV_USER_EMAIL?: string;
+  VAPID_PUBLIC_KEY: string;
+  VAPID_PRIVATE_KEY: string;
 };
 
 export type User = {

@@ -8,6 +8,7 @@ import { requireUser } from "./auth";
 import { encrypt } from "./crypto";
 import type { AppEnv, Env, User } from "./env";
 import { GarminError, exchangeKey, syncAll, syncUser } from "./garmin";
+import { isPushEndpoint, notifyUser, pushEnabled, type PushMessage } from "./push";
 
 const app = new Hono<AppEnv>().basePath("/api");
 app.use("*", requireUser);
@@ -147,6 +148,48 @@ app.post("/me/garmin/sync", async (c) => {
   return c.json(await syncUser(c.env, u, 3));
 });
 
+// ---------- Push-Mitteilungen ----------
+
+/** Schickt die Mitteilung im Hintergrund, die Antwort an die App wartet nicht darauf. */
+function push(c: { env: Env; req: { url: string }; executionCtx: { waitUntil(p: Promise<unknown>): void } }, userId: number, msg: PushMessage) {
+  if (!pushEnabled(c.env)) return;
+  c.executionCtx.waitUntil(notifyUser(c.env, userId, msg, new URL(c.req.url).origin).catch((e) => console.warn(e)));
+}
+
+app.get("/push", async (c) => {
+  return c.json({ enabled: pushEnabled(c.env), publicKey: pushEnabled(c.env) ? c.env.VAPID_PUBLIC_KEY : null });
+});
+
+app.post("/push/subscribe", async (c) => {
+  if (!pushEnabled(c.env)) throw new HttpError(400, "Push ist auf dem Server nicht eingerichtet");
+  const b = await body(c);
+  const endpoint = str(b.endpoint, "Endpoint", 1000)!;
+  if (!isPushEndpoint(endpoint)) throw new HttpError(400, "Unbekannter Push-Dienst");
+  const keys = (b.keys ?? {}) as Record<string, unknown>;
+  const p256dh = str(keys.p256dh, "Schlüssel", 200)!;
+  const auth = str(keys.auth, "Schlüssel", 100)!;
+  await c.env.DB.prepare(
+    `INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth) VALUES (?, ?, ?, ?)
+     ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth`,
+  )
+    .bind(endpoint, c.get("user").id, p256dh, auth)
+    .run();
+  return c.json({ ok: true });
+});
+
+app.post("/push/unsubscribe", async (c) => {
+  const b = await body(c);
+  await c.env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?").bind(str(b.endpoint, "Endpoint", 1000), c.get("user").id).run();
+  return c.json({ ok: true });
+});
+
+app.post("/push/test", async (c) => {
+  if (!pushEnabled(c.env)) throw new HttpError(400, "Push ist auf dem Server nicht eingerichtet");
+  const sent = await notifyUser(c.env, c.get("user").id, { title: "FitCrew", body: "Mitteilungen funktionieren 💪", url: "/#profile", tag: "test" }, new URL(c.req.url).origin);
+  if (!sent) throw new HttpError(502, "Keine Mitteilung zugestellt");
+  return c.json({ ok: true, sent });
+});
+
 // ---------- Freunde ----------
 
 app.get("/friends", async (c) => {
@@ -195,11 +238,13 @@ app.post("/friends/request", async (c) => {
     // Hat die andere Person schon angefragt, gilt die eigene Anfrage als Annahme.
     if (existing.status === "pending" && existing.requester_id === other.id) {
       await c.env.DB.prepare("UPDATE friendships SET status = 'accepted' WHERE id = ?").bind(existing.id).run();
+      push(c, other.id, { title: "Neuer Freund", body: `${u.name} und du seid jetzt befreundet`, url: "/#friends", tag: "friends" });
       return c.json({ ok: true, status: "accepted", name: other.name });
     }
     return c.json({ ok: true, status: existing.status, name: other.name });
   }
   await c.env.DB.prepare("INSERT INTO friendships (requester_id, addressee_id, status) VALUES (?, ?, 'pending')").bind(u.id, other.id).run();
+  push(c, other.id, { title: "Freundschaftsanfrage", body: `${u.name} möchte mit dir trainieren`, url: "/#friends", tag: "friends" });
   return c.json({ ok: true, status: "pending", name: other.name });
 });
 
@@ -209,6 +254,7 @@ app.post("/friends/:id/accept", async (c) => {
     .bind(other, c.get("user").id)
     .run();
   if (!r.meta.changes) throw new HttpError(404, "Keine offene Anfrage");
+  push(c, other, { title: "Anfrage angenommen", body: `${c.get("user").name} hat deine Anfrage angenommen`, url: "/#friends", tag: "friends" });
   return c.json({ ok: true });
 });
 
@@ -365,14 +411,25 @@ app.post("/activities/:id/reactions", async (c) => {
   if (!["kudos", "strong", "respect"].includes(kind)) throw new HttpError(400, "Reaktion ist ungültig");
   const me = c.get("user").id;
   const del = await c.env.DB.prepare("DELETE FROM reactions WHERE activity_id = ? AND user_id = ? AND kind = ?").bind(a.id, me, kind).run();
-  if (!del.meta.changes) await c.env.DB.prepare("INSERT INTO reactions (activity_id, user_id, kind) VALUES (?, ?, ?)").bind(a.id, me, kind).run();
+  if (!del.meta.changes) {
+    await c.env.DB.prepare("INSERT INTO reactions (activity_id, user_id, kind) VALUES (?, ?, ?)").bind(a.id, me, kind).run();
+    if (a.user_id !== me) {
+      const what = { kudos: "gibt dir Kudos", strong: "findet stark", respect: "zollt Respekt für" }[kind];
+      push(c, a.user_id, { title: "FitCrew", body: `${c.get("user").name} ${what} „${a.title}“`, url: "/#feed", tag: `act-${a.id}` });
+    }
+  }
   return c.json({ ok: true, on: !del.meta.changes });
 });
 
 app.post("/activities/:id/comments", async (c) => {
   const a = await visibleActivity(c, Number(c.req.param("id")));
   const b = await body(c);
-  await c.env.DB.prepare("INSERT INTO comments (activity_id, user_id, text) VALUES (?, ?, ?)").bind(a.id, c.get("user").id, str(b.text, "Kommentar", 500)).run();
+  const text = str(b.text, "Kommentar", 500)!;
+  const u = c.get("user");
+  await c.env.DB.prepare("INSERT INTO comments (activity_id, user_id, text) VALUES (?, ?, ?)").bind(a.id, u.id, text).run();
+  if (a.user_id !== u.id) {
+    push(c, a.user_id, { title: `${u.name} zu „${a.title}“`, body: text.length > 120 ? text.slice(0, 119) + "…" : text, url: "/#feed", tag: `act-${a.id}` });
+  }
   return c.json({ ok: true });
 });
 

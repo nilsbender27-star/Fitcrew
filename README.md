@@ -16,12 +16,13 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 | Teil | Technik |
 | --- | --- |
 | Oberfläche | React, Vite, als App auf den Homescreen legbar (`src/`) |
+| Homescreen-App | Icons, Startbildschirme, Service Worker für Offline und Push (`public/`, `src/pwa.ts`) |
+| Push-Mitteilungen | Web Push mit VAPID, ohne Bibliothek (`worker/push.ts`) |
 | API und Sync | Cloudflare Worker mit Hono (`worker/`) |
 | Datenbank | Cloudflare D1 (`migrations/`) |
 | Garmin-Sync | Cron Trigger, stündlich zur Minute 7 (`worker/garmin.ts`) |
 | Login | Cloudflare Access vor der ganzen App (`worker/auth.ts`) |
 | Rechenlogik | Erholung, Coach, Serien, Abzeichen, Duelle (`shared/logic.ts`) |
-| iPhone-App | Capacitor-Hülle um die Web-App, Verteilung über TestFlight (`ios/`, [Anleitung](docs/IPHONE.md)) |
 
 Dateien (.fit, .gpx) werden im Browser gelesen. Der Worker muss also nichts parsen und bleibt im Free-Plan unter der Grenze von 10 ms CPU pro Aufruf.
 
@@ -50,6 +51,8 @@ Lokal bist du ohne Login automatisch `dev@example.com`. Andere Personen spielst 
 
 Garmin lokal gegen einen eigenen Test-Server: `GARMIN_MOCK=http://127.0.0.1:5299 npm run dev`.
 
+Push lokal: `npm run push:keys` und die Ausgabe in `.dev.vars` eintragen. `npm run db:migrate:local` legt auch die Push-Tabelle an.
+
 Tests: `npm test`. Typprüfung: `npm run typecheck`.
 
 ## Auf Cloudflare bringen
@@ -58,7 +61,7 @@ Du brauchst einen kostenlosen Cloudflare-Account.
 
 1. **Anmelden:** `npx cf auth login`
 2. **Datenbank anlegen:** `npx cf d1 create --name fitcrew --jurisdiction eu`. Die ausgegebene ID trägst du in `cloudflare.config.ts` bei `DB` → `id` ein.
-3. **Tabellen anlegen:** `npx cf d1 migrations apply <DEINE_D1_ID>`
+3. **Tabellen anlegen:** `npx cf d1 migrations apply <DEINE_D1_ID>`. Nach einem Update mit neuen Dateien in `migrations/` diesen Befehl wiederholen.
 4. **Hochladen:** `npm run deploy`. Danach läuft die App unter `https://fitcrew.<dein-name>.workers.dev`.
 5. **Schlüssel setzen:** `npx cf workers secrets update ENCRYPTION_KEY --worker fitcrew --text "$(openssl rand -base64 32)"`. Diesen Wert danach nicht mehr ändern, sonst lassen sich die gespeicherten Garmin-Schlüssel nicht mehr entschlüsseln.
 6. **Login einrichten (Cloudflare Access):**
@@ -66,7 +69,22 @@ Du brauchst einen kostenlosen Cloudflare-Account.
    - Unter **Access → Applications** eine *Self-hosted*-App für die Adresse aus Schritt 4 anlegen.
    - Als Regel *Allow* mit den E-Mail-Adressen von dir und deinen Freunden. Zum Anmelden reicht dann ein Einmal-Code per E-Mail.
    - Aus der App den **Application Audience (AUD) Tag** kopieren. In `cloudflare.config.ts` trägst du ihn bei `ACCESS_AUD` ein und bei `ACCESS_TEAM_DOMAIN` deine Team-Domain (`<team>.cloudflareaccess.com`). Danach `npm run deploy` wiederholen.
-7. Auf dem Handy die Adresse öffnen und über „Zum Home-Bildschirm“ wie eine App ablegen. Oder als echte iPhone-App über TestFlight: siehe [docs/IPHONE.md](docs/IPHONE.md).
+7. **Push-Mitteilungen einrichten (optional):** `npm run push:keys` ausführen und die beiden Werte als Secrets setzen:
+   `npx cf workers secrets update VAPID_PUBLIC_KEY --worker fitcrew --text "<Wert>"` und genauso `VAPID_PRIVATE_KEY`. Auch diese Werte danach nicht mehr ändern, sonst muss jeder die Mitteilungen neu einschalten.
+8. Auf dem Handy die Adresse öffnen und über „Zum Home-Bildschirm“ wie eine App ablegen (siehe unten).
+
+## Als App auf dem iPhone
+
+FitCrew ist eine Web-App, die sich auf dem iPhone wie eine eigene App verhält. Dafür braucht es kein Apple-Developer-Konto und keinen App Store.
+
+1. Die Adresse in **Safari** öffnen und mit dem Einmal-Code anmelden.
+2. Unten auf **Teilen** tippen, dann **Zum Home-Bildschirm**.
+3. FitCrew ab jetzt über das Icon starten. Die App läuft dann ohne Adressleiste, mit eigenem Startbildschirm, und zeigt ohne Netz den zuletzt geladenen Stand.
+4. Unter **Profil → Mitteilungen** den Schalter antippen und erlauben. Dann kommt eine Mitteilung bei Kudos, Kommentaren und Freundschaftsanfragen. Das geht auf dem iPhone ab iOS 16.4 und nur aus der Home-Bildschirm-App heraus, nicht in Safari.
+
+Die Home-Bildschirm-App hat ihr eigenes Login, getrennt von Safari. Wie lange es hält, legt die **Session Duration** der Access-App fest (Zero Trust → Access → Applications). Läuft es ab, lädt die App neu und zeigt die Login-Seite.
+
+Neue Versionen kommen mit jedem `npm run deploy` von selbst. Ändert sich `public/sw.js`, dort `VERSION` erhöhen, damit alte Zwischenspeicher gelöscht werden.
 
 Ohne `ACCESS_AUD` lässt der Worker in Produktion niemanden rein.
 

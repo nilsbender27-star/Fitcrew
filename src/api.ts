@@ -28,6 +28,8 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   }
   const loginPage = res.redirected && new URL(res.url).host !== location.host;
   if ((loginPage || res.status === 401) && reloadForLogin()) return new Promise<T>(() => {});
+  // Der Service Worker liefert ohne Netz den letzten Stand und markiert ihn.
+  window.dispatchEvent(new CustomEvent("fitcrew-offline", { detail: res.headers.get("X-FitCrew-Offline") === "1" }));
   const data: any = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(data.error ?? `Fehler ${res.status}`);
   return data as T;
