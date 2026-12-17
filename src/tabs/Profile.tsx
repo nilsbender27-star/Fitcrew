@@ -106,6 +106,13 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
       setBusy(false);
     }
   };
+  // Von der Startseite aus direkt zu den Zielen springen
+  useEffect(() => {
+    const jump = sessionStorage.getItem("fitcrew-profile-jump");
+    if (!jump) return;
+    sessionStorage.removeItem("fitcrew-profile-jump");
+    requestAnimationFrame(() => document.getElementById(jump)?.scrollIntoView({ block: "start" }));
+  }, []);
   const g = me.garmin;
   return (
     <>
@@ -118,7 +125,7 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
       <div className="section">App</div>
       <Notifications notify={notify} />
       <Reminders notify={notify} />
-      <Goals notify={notify} />
+      <div id="goals" style={{ scrollMarginTop: 80 }}><Goals notify={notify} /></div>
       <Appearance />
 
       <div className="section">Datenquellen</div>
