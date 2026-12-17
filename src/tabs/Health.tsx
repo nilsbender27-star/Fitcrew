@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { TabProps } from "../App";
-import HealthMonth from "./HealthMonth";
+import HealthPeriod from "./HealthPeriod";
 import { Bar, Loading, useLoad } from "../util";
 import { fmtHours, type DailyMetrics, type Recovery } from "../../shared/logic";
 
@@ -13,9 +13,14 @@ const PHASES = [
   ["awake_s", "Wach", "#FF8A3D"],
 ] as const;
 
+type View = "today" | "week" | "month";
+
 export default function Health(props: TabProps) {
-  const [view, setView] = useState<"today" | "month">(() => (sessionStorage.getItem("fitcrew-health-view") === "month" ? "month" : "today"));
-  const pick = (v: "today" | "month") => {
+  const [view, setView] = useState<View>(() => {
+    const v = sessionStorage.getItem("fitcrew-health-view");
+    return v === "week" || v === "month" ? v : "today";
+  });
+  const pick = (v: View) => {
     setView(v);
     sessionStorage.setItem("fitcrew-health-view", v);
   };
@@ -23,9 +28,10 @@ export default function Health(props: TabProps) {
     <>
       <div className="seg">
         <button className={view === "today" ? "on" : ""} onClick={() => pick("today")}>Heute</button>
+        <button className={view === "week" ? "on" : ""} onClick={() => pick("week")}>Woche</button>
         <button className={view === "month" ? "on" : ""} onClick={() => pick("month")}>Monat</button>
       </div>
-      {view === "today" ? <HealthToday {...props} /> : <HealthMonth />}
+      {view === "today" ? <HealthToday {...props} /> : <HealthPeriod key={view} kind={view} />}
     </>
   );
 }

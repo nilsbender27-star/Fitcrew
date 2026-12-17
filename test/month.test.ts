@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addMonths, daysInMonth, monthOverview, pctChange, type ActivityLite, type DailyMetrics } from "../shared/logic";
+import { addMonths, daysInMonth, monthOverview, pctChange, weekOverview, type ActivityLite, type DailyMetrics } from "../shared/logic";
 
 const act = (date: string, type: string, km: number, min: number, elev = 0): ActivityLite => ({
   user_id: 1, type, start_time: date + "T07:00:00Z", distance_m: km * 1000, duration_s: min * 60, elevation_gain_m: elev,
@@ -72,5 +72,28 @@ describe("Monatsüberblick", () => {
   it("Monatsende im kürzeren Vormonat", () => {
     const o = monthOverview("2027-03", "2027-03-31", [], []);
     expect(o.previous.to).toBe("2027-02-28");
+  });
+});
+
+describe("Wochenüberblick", () => {
+  const acts = [act("2026-12-07", "run", 10, 50), act("2026-12-10", "run", 8, 40), act("2026-12-14", "run", 12, 60), act("2026-12-16", "ride", 30, 70)];
+  const metrics: DailyMetrics[] = [{ date: "2026-12-08", steps: 6000 }, { date: "2026-12-15", steps: 11000 }];
+
+  it("laufende Woche wird mit denselben Wochentagen der Vorwoche verglichen", () => {
+    const o = weekOverview("2026-12-17", "2026-12-17", acts, metrics); // Donnerstag
+    expect(o.week).toBe("2026-12-14");
+    expect(o.running).toBe(true);
+    expect([o.current.from, o.current.to]).toEqual(["2026-12-14", "2026-12-17"]);
+    expect([o.previous.from, o.previous.to]).toEqual(["2026-12-07", "2026-12-10"]);
+    expect(o.current.activities.distance_m).toBe(42000);
+    expect(o.previous.activities.distance_m).toBe(18000);
+    expect(o.current.steps.avg).toBe(11000);
+  });
+
+  it("abgeschlossene Woche läuft Montag bis Sonntag", () => {
+    const o = weekOverview("2026-12-07", "2026-12-17", acts, metrics);
+    expect(o.running).toBe(false);
+    expect([o.current.from, o.current.to]).toEqual(["2026-12-07", "2026-12-13"]);
+    expect(o.previous.to).toBe("2026-12-06");
   });
 });

@@ -349,6 +349,24 @@ export function monthOverview(month: string, today: string, acts: (ActivityLite 
   };
 }
 
+/**
+ * Woche ab Montag `week` (YYYY-MM-DD) und Vergleich zur Vorwoche. Läuft die Woche noch,
+ * zählt sie bis heute, und die Vorwoche wird über dieselben Wochentage verglichen.
+ */
+export function weekOverview(week: string, today: string, acts: (ActivityLite & { calories?: number | null })[], metrics: DailyMetrics[]) {
+  const from = weekStart(week);
+  const last = addDays(from, 6);
+  const running = today >= from && today <= last;
+  const to = running ? today : last;
+  const prevFrom = addDays(from, -7);
+  return {
+    week: from,
+    running,
+    current: periodStats(from, to, acts, metrics),
+    previous: periodStats(prevFrom, addDays(to, -7), acts, metrics),
+  };
+}
+
 /** Veränderung in Prozent, null wenn kein sinnvoller Vergleich möglich ist. */
 export function pctChange(cur: number | null | undefined, prev: number | null | undefined): number | null {
   if (cur == null || prev == null || prev === 0) return null;
