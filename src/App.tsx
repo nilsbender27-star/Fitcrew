@@ -16,7 +16,7 @@ const TABS = [
   ["chall", "Duelle", "Challenges"],
   ["plan", "Plan", "Training"],
   ["cal", "Kalender", "Kalender"],
-  ["health", "Garmin", "Garmin heute"],
+  ["health", "Garmin", "Garmin"],
   ["friends", "Freunde", "Freunde"],
   ["profile", "Profil", "Mein Profil"],
 ] as const;
