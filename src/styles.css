@@ -24,11 +24,18 @@ h1, h2, .display { font-family: "Space Grotesk", sans-serif; letter-spacing: -0.
 .top h1 { margin: 0; font-size: 22px; }
 .main { flex: 1; padding: 0 16px 110px; display: flex; flex-direction: column; gap: 12px; }
 .nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 3; background: #14171d; border-top: 1px solid var(--line); padding: 6px 4px calc(10px + env(safe-area-inset-bottom)); }
-.nav-inner { max-width: 520px; margin: 0 auto; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
-.nav button { min-height: 52px; background: none; border: 0; color: var(--muted); font-size: 11px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; cursor: pointer; }
+.nav-inner { max-width: 520px; margin: 0 auto; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.nav button { min-height: 52px; background: none; border: 0; color: var(--muted); font-size: 11px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; cursor: pointer; }
 .nav button.on { color: var(--accent); }
-.nav .pip { width: 22px; height: 4px; border-radius: 2px; background: transparent; }
-.nav button.on .pip { background: var(--accent); }
+.nav-icon { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.subnav { display: flex; gap: 22px; border-bottom: 1px solid var(--line); margin: -4px 4px 2px; }
+.subnav button { background: none; border: 0; padding: 8px 0 10px; font-size: 15px; font-weight: 600; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.subnav button.on { color: var(--text); border-bottom-color: var(--accent); }
+.home-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.shortcuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.shortcut { background: var(--card); border: 0; border-radius: 14px; padding: 12px 6px; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text); cursor: pointer; text-align: center; line-height: 1.25; }
+.shortcut .ico { font-size: 20px; line-height: 1; }
+.shortcut.on { outline: 1px solid var(--accent); }
 
 .card { background: var(--card); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .card.hl { border: 1px solid #2e3a12; }

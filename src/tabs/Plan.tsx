@@ -27,7 +27,12 @@ const TPL_KINDS = ["strength", "run", "ride", "swim", "mobility"];
 const kgLabel = (kg: number) => (kg ? `${kg.toLocaleString("de-DE")} kg` : "KG");
 
 export default function Plan(props: TabProps) {
-  const [seg, setSeg] = useState<Seg>("plan");
+  // Die Startseite kann direkt einen Bereich öffnen, z. B. den Kraft-Log
+  const [seg, setSeg] = useState<Seg>(() => {
+    const open = sessionStorage.getItem("fitcrew-plan-open");
+    sessionStorage.removeItem("fitcrew-plan-open");
+    return open === "strength" || open === "templates" || open === "progress" ? open : "plan";
+  });
   const [logDate, setLogDate] = useState(todayIso());
   const [draft, setDraft] = useState<Draft | null>(null);
   const [exercise, setExercise] = useState<string | null>(null);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { TabProps } from "../App";
-import { Bar, Loading, TYPE_LABEL, todayIso, useLoad } from "../util";
+import { Bar, Loading, todayIso, useLoad } from "../util";
 import { addDays } from "../../shared/logic";
 import { fmtDate } from "../ui";
 import { HintCard, type DayData } from "./DayPlanner";
@@ -39,6 +39,10 @@ export default function Home({ me, go }: TabProps) {
   const byDay = new Map<string, CalItem[]>();
   for (const i of mineItems.filter((i) => i.date > t)) byDay.set(i.date, [...(byDay.get(i.date) ?? []), i]);
 
+  const tile = { padding: 14, gap: 4, textAlign: "left", border: 0, cursor: "pointer", color: "inherit" } as const;
+  const strengthToday = todayOpen.some((s) => s.kind === "strength");
+  const openPlan = (seg?: string) => (seg && sessionStorage.setItem("fitcrew-plan-open", seg), go("plan"));
+
   return (
     <>
       <div>
@@ -47,24 +51,25 @@ export default function Home({ me, go }: TabProps) {
       </div>
       <HintCard hint={d.hint} />
 
+      {/* Vier Kacheln, jede führt zum passenden Bereich */}
       <div className="grid2">
-        <div className="card" style={{ padding: 14, gap: 4 }}>
-          <div className="small muted">Heute</div>
+        <button className="card" style={tile} onClick={() => openPlan()}>
+          <div className="small muted">Training heute</div>
           <div className="big">{todayDone.length}/{todayDone.length + todayOpen.length || 0}</div>
           <div className="small muted">{todayOpen.length ? `offen: ${todayOpen.map((s) => s.title).join(", ")}` : todayDone.length ? "alles erledigt 💪" : "kein Training geplant"}</div>
-        </div>
-        <div className="card" style={{ padding: 14, gap: 4 }}>
+        </button>
+        <button className="card" style={tile} onClick={() => go("health")}>
           <div className="small muted">Schritte</div>
           <div className="big">{d.steps != null ? steps.toLocaleString("de-DE") : "–"}</div>
           <Bar pct={(steps / 10000) * 100} me={steps >= 10000} />
           <div className="small muted">Tagesziel 10.000</div>
-        </div>
-        <div className="card" style={{ padding: 14, gap: 4 }}>
+        </button>
+        <button className="card" style={tile} onClick={() => go("chall")}>
           <div className="small muted">Serie</div>
           <div className="big" style={{ color: "var(--orange)" }}>{more.data?.days ?? "–"}</div>
           <div className="small muted">Tage am Stück · {more.data?.weeks.training.weeks ?? 0} Wochen</div>
-        </div>
-        <button className="card" style={{ padding: 14, gap: 4, textAlign: "left", border: 0, cursor: "pointer" }} onClick={() => go("cal")}>
+        </button>
+        <button className="card" style={tile} onClick={() => go("cal")}>
           <div className="small muted">Als Nächstes</div>
           {next ? (
             <>
@@ -77,9 +82,22 @@ export default function Home({ me, go }: TabProps) {
         </button>
       </div>
 
+      <div className="shortcuts">
+        <button className={"shortcut" + (strengthToday ? " on" : "")} onClick={() => openPlan("strength")}>
+          <span className="ico" aria-hidden="true">🏋️</span>Kraft-Log
+        </button>
+        <button className="shortcut" onClick={() => (sessionStorage.setItem("fitcrew-cal-view", "day"), go("cal"))}>
+          <span className="ico" aria-hidden="true">🗓️</span>Tagesplaner
+        </button>
+        <button className={"shortcut" + (showRoutines ? " on" : "")} onClick={() => setShowRoutines(!showRoutines)} aria-expanded={showRoutines}>
+          <span className="ico" aria-hidden="true">🧘</span>Aufwärmen & Dehnen
+        </button>
+      </div>
+      {showRoutines && <RoutineList />}
+
       {goals.data && goals.data.goals.length > 0 && (
         <div className="card" style={{ gap: 8 }}>
-          <div className="between"><div style={{ fontWeight: 600 }}>Deine Ziele</div><button className="linkbtn small muted" onClick={() => go("profile")}>Bearbeiten</button></div>
+          <div className="between"><div style={{ fontWeight: 600 }}>Deine Ziele</div><button className="linkbtn small muted" onClick={() => (sessionStorage.setItem("fitcrew-profile-jump", "goals"), go("profile"))}>Bearbeiten</button></div>
           {goals.data.goals.map((g) => {
             const pct = (g.value / g.target) * 100;
             const onTrack = g.value >= g.target * g.timeShare;
@@ -95,13 +113,10 @@ export default function Home({ me, go }: TabProps) {
           })}
         </div>
       )}
-      {goals.data && goals.data.goals.length === 0 && (
-        <button className="btn ghost" onClick={() => go("profile")}>+ Ziel setzen, z. B. 50 km im Monat</button>
-      )}
 
       <div className="card" style={{ gap: 8 }}>
-        <div className="between"><div style={{ fontWeight: 600 }}>Wochenvorschau</div><button className="linkbtn small muted" onClick={() => go("plan")}>Plan</button></div>
-        {byDay.size === 0 && <div className="small muted">Die nächsten 7 Tage sind noch leer. Unter Plan kannst du dir einen Plan erstellen lassen.</div>}
+        <div className="between"><div style={{ fontWeight: 600 }}>Nächste 7 Tage</div><button className="linkbtn small muted" onClick={() => openPlan()}>Zum Plan</button></div>
+        {byDay.size === 0 && <div className="small muted">Noch nichts geplant. Unter Training kannst du dir einen Plan erstellen lassen.</div>}
         {[...byDay.entries()].map(([date, items]) => (
           <div key={date} className="row small" style={{ alignItems: "flex-start" }}>
             <span className="muted" style={{ width: 34, flex: "none" }}>{fmtDate(date, { weekday: "short" })}</span>
@@ -116,7 +131,7 @@ export default function Home({ me, go }: TabProps) {
       {recs.data && recs.data.crew.length > 0 && (
         <div className="card" style={{ gap: 8 }}>
           <div style={{ fontWeight: 600 }}>🏆 Neue Rekorde in der Crew</div>
-          {recs.data.crew.slice(0, 5).map((r, i) => (
+          {recs.data.crew.slice(0, 3).map((r, i) => (
             <div key={i} className="small" style={{ lineHeight: 1.4 }}>
               <b>{r.me ? "Du" : r.user.name}</b> · {r.label}: <span className="accent" style={{ fontWeight: 700 }}>{r.value}</span>
               {r.previous && <span className="muted"> (vorher {r.previous})</span>}
@@ -125,17 +140,10 @@ export default function Home({ me, go }: TabProps) {
         </div>
       )}
 
-      <div className="grid2">
-        <button className="btn ghost" onClick={() => setShowRoutines(!showRoutines)}>Aufwärmen & Dehnen</button>
-        <button className="btn ghost" onClick={() => go("cal")}>Tagesplaner</button>
-      </div>
-      {showRoutines && <RoutineList />}
-      <YearReviewButton />
-      {todayOpen.length > 0 && todayOpen.some((s) => s.kind === "strength") && (
-        <div className="small muted" style={{ textAlign: "center" }}>
-          {TYPE_LABEL.strength} heute: im Tab Plan unter Kraft-Log starten.
-        </div>
+      {goals.data && goals.data.goals.length === 0 && (
+        <button className="btn ghost" onClick={() => (sessionStorage.setItem("fitcrew-profile-jump", "goals"), go("profile"))}>+ Ziel setzen, z. B. 50 km im Monat</button>
       )}
+      <YearReviewButton />
     </>
   );
 }

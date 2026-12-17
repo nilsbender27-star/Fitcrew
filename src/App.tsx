@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useLoad } from "./util";
 import Home from "./tabs/Home";
 import Feed from "./tabs/Feed";
@@ -12,17 +12,32 @@ import { isIos, isStandalone } from "./pwa";
 
 export type Me = { id: number; email: string; name: string; inviteCode: string; garmin: { connected: boolean; lastSync: string | null; lastError: string | null } };
 
+// Jede Ansicht mit ihrer Überschrift. Die Adressen (#feed, #chall, …) bleiben gleich, damit Links aus Mitteilungen weiter passen.
 const TABS = [
-  ["home", "Heute", "Heute"],
-  ["feed", "Feed", "Crew-Feed"],
-  ["chall", "Duelle", "Challenges"],
-  ["plan", "Plan", "Training"],
-  ["cal", "Kalender", "Kalender"],
-  ["health", "Garmin", "Garmin"],
-  ["friends", "Freunde", "Freunde"],
-  ["profile", "Profil", "Mein Profil"],
+  ["home", "Heute"],
+  ["feed", "Crew"],
+  ["chall", "Crew"],
+  ["friends", "Crew"],
+  ["plan", "Training"],
+  ["cal", "Kalender"],
+  ["health", "Gesundheit"],
+  ["profile", "Mein Profil"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
+
+// Die untere Leiste: fünf Bereiche. Feed, Duelle und Freunde liegen gemeinsam unter „Crew“.
+const CREW: [Tab, string][] = [["feed", "Feed"], ["chall", "Duelle"], ["friends", "Freunde"]];
+const NAV: { id: Tab; label: string; icon: ReactNode; group?: Tab[] }[] = [
+  { id: "home", label: "Heute", icon: <path d="M4 11.5 12 5l8 6.5V20a1 1 0 0 1-1 1h-4.5v-5.5h-5V21H5a1 1 0 0 1-1-1z" /> },
+  {
+    id: "feed", label: "Crew", group: ["feed", "chall", "friends"],
+    icon: <><circle cx="9" cy="8.5" r="3.2" /><path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5" /><circle cx="16.5" cy="9.5" r="2.6" /><path d="M15.5 14.6c2.6-.3 4.6 1.3 5 4.4" /></>,
+  },
+  { id: "plan", label: "Training", icon: <path d="M6.5 7.5v9M3.5 10v4M17.5 7.5v9M20.5 10v4M6.5 12h11" /> },
+  { id: "cal", label: "Kalender", icon: <><rect x="4" y="5.5" width="16" height="15" rx="2.5" /><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" /></> },
+  { id: "health", label: "Gesundheit", icon: <path d="M3 12.5h4l2-4.5 3.5 9 2.5-6 1.5 1.5H21" /> },
+];
+const navFor = (t: Tab) => NAV.find((n) => n.id === t || n.group?.includes(t));
 
 export default function App() {
   const initial = (location.hash.slice(1) as Tab) || "home";
@@ -57,6 +72,7 @@ export default function App() {
 
   useEffect(() => {
     history.replaceState(null, "", "#" + tab);
+    if (CREW.some(([id]) => id === tab)) sessionStorage.setItem("fitcrew-crew-view", tab);
     window.scrollTo(0, 0);
   }, [tab]);
   useEffect(() => {
@@ -72,7 +88,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <h1>{TABS.find((t) => t[0] === tab)![2]}</h1>
+        <h1>{TABS.find((t) => t[0] === tab)![1]}</h1>
         <button className="me-avatar" onClick={() => setTab("profile")} aria-label="Mein Profil">
           {me.data.name.slice(0, 2).toUpperCase()}
         </button>
@@ -90,6 +106,13 @@ export default function App() {
             </div>
           </div>
         )}
+        {CREW.some(([id]) => id === tab) && (
+          <div className="subnav" role="tablist" aria-label="Crew">
+            {CREW.map(([id, label]) => (
+              <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>{label}</button>
+            ))}
+          </div>
+        )}
         {tab === "home" && <Home {...props} />}
         {tab === "feed" && <Feed {...props} />}
         {tab === "chall" && <Challenges {...props} />}
@@ -102,12 +125,17 @@ export default function App() {
       <nav className="nav">
         <div className="nav-inner">
           {/* Das Profil erreichst du über den Kreis oben rechts */}
-          {TABS.filter(([id]) => id !== "profile").map(([id, label]) => (
-            <button key={id} className={tab === id ? "on" : ""} onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined}>
-              <span className="pip" />
-              {label}
-            </button>
-          ))}
+          {NAV.map((n) => {
+            const on = navFor(tab) === n;
+            // Crew öffnet die zuletzt genutzte Ansicht (Feed, Duelle oder Freunde)
+            const target = n.group ? ((n.group.find((t) => t === sessionStorage.getItem("fitcrew-crew-view")) ?? n.id) as Tab) : n.id;
+            return (
+              <button key={n.id} className={on ? "on" : ""} onClick={() => setTab(on && n.group ? tab : target)} aria-current={on ? "page" : undefined}>
+                <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">{n.icon}</svg>
+                {n.label}
+              </button>
+            );
+          })}
         </div>
       </nav>
       {toast && <div className="toast" role="status">{toast}</div>}
