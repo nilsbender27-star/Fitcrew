@@ -13,9 +13,9 @@ export default defineConfig(({ mode }) => ({
     triggers: [triggers.scheduled({ schedule: "7 * * * *" })],
     env: {
       // Team-Domain von Cloudflare Access, z. B. "deinteam.cloudflareaccess.com"
-      ACCESS_TEAM_DOMAIN: bindings.text("fitcrew-nils.cloudflareaccess.com"),
+      ACCESS_TEAM_DOMAIN: bindings.text(mode === "development" ? "" : "fitcrew-nils.cloudflareaccess.com"),
       // "Application Audience (AUD) Tag" der Access-App
-      ACCESS_AUD: bindings.text("2c42e9919de05aa22734d71d5b8f245ac1e2795f09e723286af25520b18e01d3"),
+      ACCESS_AUD: bindings.text(mode === "development" ? "" : "2c42e9919de05aa22734d71d5b8f245ac1e2795f09e723286af25520b18e01d3"),
       GARMIN_API_BASE: bindings.text(process.env.GARMIN_MOCK ?? "https://personal.connectapi.garmin.com"),
       // 32 Byte als Base64 (openssl rand -base64 32), verschlüsselt die Garmin-Schlüssel
       ENCRYPTION_KEY: bindings.secret(),
