@@ -24,7 +24,7 @@ h1, h2, .display { font-family: "Space Grotesk", sans-serif; letter-spacing: -0.
 .top h1 { margin: 0; font-size: 22px; }
 .main { flex: 1; padding: 0 16px 110px; display: flex; flex-direction: column; gap: 12px; }
 .nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 3; background: #14171d; border-top: 1px solid var(--line); padding: 6px 4px calc(10px + env(safe-area-inset-bottom)); }
-.nav-inner { max-width: 520px; margin: 0 auto; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.nav-inner { max-width: 520px; margin: 0 auto; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .nav button { min-height: 52px; background: none; border: 0; color: var(--muted); font-size: 11px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; cursor: pointer; }
 .nav button.on { color: var(--accent); }
 .nav .pip { width: 22px; height: 4px; border-radius: 2px; background: transparent; }
@@ -83,3 +83,16 @@ textarea.input { padding: 10px 12px; min-height: 70px; }
 .set.done { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 .empty { text-align: center; color: var(--muted); padding: 24px 12px; font-size: 14px; line-height: 1.5; }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 96px; background: #2a2f3a; padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 5; max-width: 90vw; }
+
+/* Kalender */
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.cal-head { text-align: center; font-size: 11px; color: var(--muted); padding: 2px 0 4px; }
+.cal-day { min-height: 46px; border: 1px solid transparent; border-radius: 10px; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px; padding: 6px 0 4px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.cal-day.out { color: #5b6170; }
+.cal-day.today { border-color: var(--line); }
+.cal-day.sel { background: var(--accent); color: var(--bg); }
+.cal-day .dots { display: flex; gap: 3px; min-height: 6px; }
+.cal-day .dots i { width: 6px; height: 6px; border-radius: 3px; display: block; }
+.cal-day.sel .dots i { outline: 1px solid var(--bg); }
+.pill .dot, .dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; margin-right: 6px; vertical-align: 1px; }
+.pill.on-soft { border-color: #4a5263; background: var(--inset); }

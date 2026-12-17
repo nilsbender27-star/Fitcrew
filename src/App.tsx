@@ -3,6 +3,7 @@ import { useLoad } from "./util";
 import Feed from "./tabs/Feed";
 import Challenges from "./tabs/Challenges";
 import Plan from "./tabs/Plan";
+import Calendar from "./tabs/Calendar";
 import Health from "./tabs/Health";
 import Friends from "./tabs/Friends";
 import Profile from "./tabs/Profile";
@@ -13,6 +14,7 @@ const TABS = [
   ["feed", "Feed", "Crew-Feed"],
   ["chall", "Duelle", "Challenges"],
   ["plan", "Plan", "Training"],
+  ["cal", "Kalender", "Kalender"],
   ["health", "Garmin", "Garmin heute"],
   ["friends", "Freunde", "Freunde"],
   ["profile", "Profil", "Mein Profil"],
@@ -51,6 +53,7 @@ export default function App() {
         {tab === "feed" && <Feed {...props} />}
         {tab === "chall" && <Challenges {...props} />}
         {tab === "plan" && <Plan {...props} />}
+        {tab === "cal" && <Calendar {...props} />}
         {tab === "health" && <Health {...props} />}
         {tab === "friends" && <Friends {...props} />}
         {tab === "profile" && <Profile {...props} />}

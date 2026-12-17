@@ -24,7 +24,7 @@ export const initials = (name: string) =>
 
 export const TYPE_LABEL: Record<string, string> = {
   run: "Lauf", ride: "Rad", swim: "Schwimmen", strength: "Kraft", walk: "Gehen", hike: "Wandern", other: "Sport",
-  mobility: "Mobility", rest: "Ruhetag",
+  mobility: "Mobility", rest: "Ruhetag", appointment: "Termin", work: "Arbeit/Uni", social: "Treffen",
 };
 
 export function relTime(iso: string): string {
