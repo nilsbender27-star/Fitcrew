@@ -27,13 +27,24 @@ async function garminFetch(url: string, init: RequestInit): Promise<Response> {
 }
 
 export async function exchangeKey(env: Env, apiKey: string): Promise<{ token: string; exp: number }> {
+  // Wie im Python-Client: Accept */*, die Antwort ist das Token als reiner Text (ein JWT).
   const res = await garminFetch(env.GARMIN_API_BASE + TOKEN_PATH, {
     method: "POST",
-    headers: { Authorization: `ApiKey ${apiKey}`, Accept: "application/json" },
+    headers: { Authorization: `ApiKey ${apiKey.trim()}`, Accept: "*/*" },
   });
-  if (!res.ok) throw new GarminError(res.status === 401 || res.status === 403 ? "Garmin-Schlüssel ungültig oder abgelaufen" : `Garmin antwortet mit ${res.status}`, res.status);
-  const body = (await res.json()) as Record<string, unknown>;
-  const token = (body.access_token ?? body.accessToken ?? body.token) as string | undefined;
+  if (!res.ok) {
+    console.error("Garmin token exchange failed", res.status, (await res.text().catch(() => "")).slice(0, 300));
+    throw new GarminError(res.status === 401 || res.status === 403 ? "Garmin-Schlüssel ungültig oder abgelaufen" : `Garmin antwortet mit ${res.status}`, res.status);
+  }
+  const text = (await res.text()).trim();
+  let body: Record<string, unknown> = {};
+  let token: string | undefined;
+  if (text.startsWith("{")) {
+    body = JSON.parse(text) as Record<string, unknown>;
+    token = (body.access_token ?? body.accessToken ?? body.token) as string | undefined;
+  } else if (text) {
+    token = text.replace(/^"|"$/g, "");
+  }
   if (!token) throw new GarminError("Garmin hat kein Token geliefert");
   const now = Math.floor(Date.now() / 1000);
   let exp = Number(body.expires_at ?? body.expiresAt ?? 0);

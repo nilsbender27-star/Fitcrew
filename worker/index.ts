@@ -14,7 +14,10 @@ app.use("*", requireUser);
 
 app.onError((err, c) => {
   if (err instanceof HttpError) return c.json({ error: err.message }, err.status as 400);
-  if (err instanceof GarminError) return c.json({ error: err.message }, 502);
+  if (err instanceof GarminError) {
+    console.error("Garmin:", err.message, err.status ?? "");
+    return c.json({ error: err.message }, 502);
+  }
   console.error(err);
   return c.json({ error: "Serverfehler" }, 500);
 });
