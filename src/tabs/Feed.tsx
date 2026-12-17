@@ -6,7 +6,7 @@ import { Loading, TYPE_LABEL, initials, km, relTime, useLoad } from "../util";
 import { fmtDuration, fmtPace } from "../../shared/logic";
 
 type Activity = {
-  id: number; user: { id: number; name: string }; mine: boolean; source: string; type: string; title: string; device: string | null;
+  id: number; user: { id: number; name: string }; mine: boolean; source: string; type: string; title: string; device: string | null; ownerOnly?: boolean; stravaUrl?: string | null;
   startTime: string; durationS: number | null; distanceM: number | null; elevationM: number | null; avgHr: number | null;
   route: [number, number][] | null;
   reactions: { kind: string; count: number; mine: boolean }[];
@@ -100,13 +100,15 @@ function ActivityCard({ a, reload, notify }: { a: Activity; reload: () => void; 
           <div className="small muted">
             {relTime(a.startTime)}
             {a.device ? ` · ${a.device}` : ""}
-            {a.source === "garmin" ? " · Garmin" : a.source === "upload" ? " · Upload" : ""}
+            {a.source === "garmin" ? " · Garmin" : a.source === "upload" && !a.stravaUrl ? " · Upload" : ""}
+            {a.ownerOnly ? " · nur für dich" : ""}
           </div>
         </div>
         <span className="tag">{TYPE_LABEL[a.type] ?? a.type}</span>
       </div>
       <div className="title" style={{ fontWeight: 500 }}>{a.title}</div>
       {a.route && a.route.length > 1 && <RouteSvg route={a.route} />}
+      {a.stravaUrl && <a className="small" style={{ color: "#FC5200", fontWeight: 600 }} href={a.stravaUrl} target="_blank" rel="noreferrer">Auf Strava ansehen</a>}
       <div className="grid3">
         <div><div className="label">Distanz</div><div className="value">{km(a.distanceM)}</div></div>
         <div>

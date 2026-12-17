@@ -10,7 +10,10 @@ import Friends from "./tabs/Friends";
 import Profile from "./tabs/Profile";
 import { isIos, isStandalone } from "./pwa";
 
-export type Me = { id: number; email: string; name: string; inviteCode: string; garmin: { connected: boolean; lastSync: string | null; lastError: string | null } };
+export type Me = { id: number; email: string; name: string; inviteCode: string; garmin: { connected: boolean; lastSync: string | null; lastError: string | null };
+  strava: { available: boolean; connected: boolean; lastSync: string | null; lastError: string | null };
+  healthHook: { active: boolean; last: string | null };
+};
 
 // Jede Ansicht mit ihrer Überschrift. Die Adressen (#feed, #chall, …) bleiben gleich, damit Links aus Mitteilungen weiter passen.
 const TABS = [

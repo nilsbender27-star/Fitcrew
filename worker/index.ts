@@ -9,16 +9,24 @@ import { encrypt } from "./crypto";
 import type { AppEnv, Env, User } from "./env";
 import { GarminError, backfillUser, exchangeKey, syncAll, syncUser } from "./garmin";
 import { isPushEndpoint, notifyUser, pushEnabled, type PushMessage } from "./push";
-import { hourly, registerFeatures, sendReminders } from "./features";
+import { hourly, registerFeatures, sendReminders, settingsOf } from "./features";
+import { StravaError, authorizeUrl, backfillStrava, connect as connectStrava, disconnect as disconnectStrava, stravaEnabled, syncStravaAll, syncStravaUser } from "./strava";
+import { hookStatements, newHookToken, parseHookBody, sha256Hex } from "./healthHook";
 import { pausedBy } from "../shared/library";
 import { dayHint } from "../shared/features";
 
 const app = new Hono<AppEnv>().basePath("/api");
 export const REMINDER_CRON = "*/15 * * * *";
-app.use("*", requireUser);
+// Der Kurzbefehl für Apple Health meldet sich mit seinem geheimen Link an, nicht über Cloudflare Access.
+const HOOK_PREFIX = "/api/hook/";
+app.use("*", (c, next) => (c.req.path.startsWith(HOOK_PREFIX) ? next() : requireUser(c, next)));
 
 app.onError((err, c) => {
   if (err instanceof HttpError) return c.json({ error: err.message }, err.status as 400);
+  if (err instanceof StravaError) {
+    console.error("Strava:", err.message, err.status ?? "");
+    return c.json({ error: err.message }, 502);
+  }
   if (err instanceof GarminError) {
     console.error("Garmin:", err.message, err.status ?? "");
     return c.json({ error: err.message }, 502);
@@ -119,7 +127,100 @@ app.get("/me", (c) => {
     name: u.name,
     inviteCode: u.invite_code,
     garmin: { connected: !!u.garmin_key_enc, lastSync: u.garmin_last_sync, lastError: u.garmin_last_error },
+    strava: { available: stravaEnabled(c.env), connected: !!u.strava_refresh_enc, lastSync: u.strava_last_sync, lastError: u.strava_last_error },
+    healthHook: { active: !!u.health_hook_hash, last: u.health_hook_last },
   });
+});
+
+// ---------- Strava ----------
+// Verbinden per OAuth: /api/strava/connect leitet zu Strava, Strava springt zu /api/strava/callback zurück.
+// Beide Aufrufe laufen hinter Cloudflare Access, die Person ist also bekannt. state schützt vor untergeschobenen Codes.
+
+const stravaRedirect = (c: { req: { url: string } }) => new URL(c.req.url).origin + "/api/strava/callback";
+
+app.get("/strava/connect", async (c) => {
+  if (!stravaEnabled(c.env)) throw new HttpError(400, "Strava ist auf diesem Server nicht eingerichtet");
+  const state = crypto.randomUUID();
+  await c.env.DB.prepare("UPDATE users SET strava_state = ? WHERE id = ?").bind(state, c.get("user").id).run();
+  return c.redirect(authorizeUrl(c.env, stravaRedirect(c), state));
+});
+
+app.get("/strava/callback", async (c) => {
+  const u = c.get("user");
+  const back = (result: string) => c.redirect(`/?strava=${result}#profile`);
+  const code = c.req.query("code");
+  const scope = c.req.query("scope") ?? "";
+  if (c.req.query("error") || !code) return back("abgebrochen");
+  if (!u.strava_state || c.req.query("state") !== u.strava_state) return back("ungueltig");
+  if (!/activity:read/.test(scope)) return back("ohne-aktivitaeten");
+  try {
+    await connectStrava(c.env, u.id, code);
+    const fresh = (await c.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(u.id).first<User>())!;
+    await syncStravaUser(c.env, fresh, 30).catch((e) => console.warn("Strava erster Sync", e));
+    features.recordsLater(c);
+    return back("ok");
+  } catch (e) {
+    console.error("Strava connect", e);
+    return back("fehler");
+  }
+});
+
+app.post("/me/strava/sync", async (c) => {
+  const u = c.get("user");
+  if (!u.strava_refresh_enc) throw new HttpError(400, "Strava ist nicht verbunden");
+  const r = await syncStravaUser(c.env, u, 7);
+  features.recordsLater(c);
+  return c.json(r);
+});
+
+app.post("/me/strava/backfill", async (c) => {
+  const u = c.get("user");
+  if (!u.strava_refresh_enc) throw new HttpError(400, "Strava ist nicht verbunden");
+  const b = await body(c);
+  const r = await backfillStrava(c.env, u, typeof b.page === "number" ? b.page : 1);
+  if (r.next === null) {
+    await c.env.DB.prepare("UPDATE users SET strava_last_sync = datetime('now'), strava_last_error = NULL WHERE id = ?").bind(u.id).run();
+    features.recordsLater(c);
+  }
+  return c.json(r);
+});
+
+app.delete("/me/strava", async (c) => {
+  await disconnectStrava(c.env, c.get("user"));
+  return c.json({ ok: true });
+});
+
+// ---------- Apple Health per Kurzbefehl ----------
+
+/** Neuen geheimen Link erzeugen. Der alte hört sofort auf zu gehen. Der Link wird nur dieses eine Mal gezeigt. */
+app.post("/me/health-hook", async (c) => {
+  const token = newHookToken();
+  await c.env.DB.prepare("UPDATE users SET health_hook_hash = ?, health_hook_last = NULL WHERE id = ?").bind(await sha256Hex(token), c.get("user").id).run();
+  return c.json({ url: `${new URL(c.req.url).origin}${HOOK_PREFIX}health/${token}` });
+});
+
+app.delete("/me/health-hook", async (c) => {
+  await c.env.DB.prepare("UPDATE users SET health_hook_hash = NULL, health_hook_last = NULL WHERE id = ?").bind(c.get("user").id).run();
+  return c.json({ ok: true });
+});
+
+app.post("/hook/health/:token", async (c) => {
+  const token = c.req.param("token");
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return c.json({ error: "Link ungültig" }, 404);
+  const u = await c.env.DB.prepare("SELECT * FROM users WHERE health_hook_hash = ?").bind(await sha256Hex(token)).first<User>();
+  if (!u) return c.json({ error: "Link ungültig oder ersetzt" }, 404);
+  const b = await body(c);
+  const tz = (await settingsOf(c.env.DB, u.id)).tz;
+  const day = parseHookBody(b, tz);
+  if (day.date > addDays(today(), 1) || day.date < addDays(today(), -400)) throw new HttpError(400, "Datum ist ungültig");
+  await c.env.DB.batch(hookStatements(c.env.DB, u.id, !!u.garmin_key_enc, day));
+  c.set("user", u);
+  features.recordsLater(c);
+  const got = [day.steps != null && `${day.steps} Schritte`, day.restingHr != null && `Ruhepuls ${day.restingHr}`,
+    day.sleepS != null && `${Math.round(day.sleepS / 360) / 10} h Schlaf`.replace(".", ","), day.weightKg != null && `${String(day.weightKg).replace(".", ",")} kg`,
+    day.bodyFatPct != null && `${String(day.bodyFatPct).replace(".", ",")} % Fett`].filter(Boolean);
+  // Diesen Text zeigt der Kurzbefehl an, wenn man ihn von Hand startet.
+  return c.json({ ok: true, date: day.date, saved: got, text: got.length ? `FitCrew: ${got.join(", ")} für ${day.date} gespeichert` : "FitCrew: keine Werte erkannt" });
 });
 
 app.patch("/me", async (c) => {
@@ -309,6 +410,7 @@ app.put("/friends/:id/shares", async (c) => {
 
 type ActivityRow = ActivityLite & {
   id: number; source: string; title: string; device: string | null; avg_hr: number | null; calories: number | null; route: string | null;
+  external_id: string | null; owner_only: number;
 };
 
 app.get("/feed", async (c) => {
@@ -317,8 +419,8 @@ app.get("/feed", async (c) => {
   const owners = await visibleOwners(db, me, "activities");
   const since = addDays(today(), -30);
   const { results: acts } = await db
-    .prepare(`SELECT * FROM activities WHERE user_id IN (${inList(owners)}) AND start_time >= ? ORDER BY start_time DESC LIMIT 60`)
-    .bind(...owners, since)
+    .prepare(`SELECT * FROM activities WHERE user_id IN (${inList(owners)}) AND start_time >= ? AND (owner_only = 0 OR user_id = ?) ORDER BY start_time DESC LIMIT 60`)
+    .bind(...owners, since, me)
     .all<ActivityRow>();
   const ids = acts.map((a) => a.id);
   const users = await usersById(db, owners);
@@ -336,7 +438,7 @@ app.get("/feed", async (c) => {
   const lastWeekStart = addDays(weekStart(today()), -7);
   const lastWeekEnd = addDays(lastWeekStart, 6);
   const { results: weekActs } = await db
-    .prepare(`SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id IN (${inList(owners)}) AND start_time >= ? AND start_time < ?`)
+    .prepare(`SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id IN (${inList(owners)}) AND start_time >= ? AND start_time < ? AND owner_only = 0`)
     .bind(...owners, lastWeekStart, addDays(lastWeekEnd, 1))
     .all<ActivityLite>();
   const km = sumBy(weekActs, lastWeekStart, lastWeekEnd, "distance_m");
@@ -364,6 +466,8 @@ app.get("/feed", async (c) => {
       type: a.type,
       title: a.title,
       device: a.device,
+      ownerOnly: !!a.owner_only,
+      stravaUrl: a.external_id?.startsWith("sv:") ? `https://www.strava.com/activities/${a.external_id.slice(3)}` : null,
       startTime: a.start_time,
       durationS: a.duration_s,
       distanceM: a.distance_m,
@@ -382,7 +486,8 @@ app.get("/feed", async (c) => {
 
 async function visibleActivity(c: { env: Env; get: (k: "user") => User }, id: number): Promise<ActivityRow> {
   const a = await c.env.DB.prepare("SELECT * FROM activities WHERE id = ?").bind(id).first<ActivityRow>();
-  if (!a || !(await canSee(c.env.DB, a.user_id, c.get("user").id, "activities"))) throw new HttpError(404, "Aktivität nicht gefunden");
+  const me = c.get("user").id;
+  if (!a || (a.owner_only && a.user_id !== me) || !(await canSee(c.env.DB, a.user_id, me, "activities"))) throw new HttpError(404, "Aktivität nicht gefunden");
   return a;
 }
 
@@ -550,7 +655,7 @@ app.get("/users/:id", async (c) => {
   const year = today().slice(0, 4);
   const out: Record<string, unknown> = { id, name: u!.name, garmin: !!u!.garmin, visible: see };
   if (see.activities) {
-    const { results: acts } = await db.prepare("SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id = ?").bind(id).all<ActivityLite>();
+    const { results: acts } = await db.prepare(`SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id = ?${id === me ? "" : " AND owner_only = 0"}`).bind(id).all<ActivityLite>();
     const metrics = see.garmin || see.sleep ? await metricsFor(db, id, 365) : [];
     const yearActs = acts.filter((a) => a.start_time.startsWith(year));
     out.stats = {
@@ -1099,7 +1204,7 @@ app.get("/challenges", async (c) => {
   const ms = monthStart(t);
   const from = ws < ms ? ws : ms;
   const { results: acts } = await db
-    .prepare(`SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id IN (${inList(actOwners)}) AND start_time >= ?`)
+    .prepare(`SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id IN (${inList(actOwners)}) AND start_time >= ? AND owner_only = 0`)
     .bind(...actOwners, from)
     .all<ActivityLite>();
   const { results: sleep } = await db
@@ -1144,6 +1249,6 @@ export default {
       ctx.waitUntil(sendReminders(env, env.APP_ORIGIN).catch((e) => console.error("Erinnerungen", e)));
       return;
     }
-    ctx.waitUntil(syncAll(env).then(() => hourly(env, env.APP_ORIGIN, today())));
+    ctx.waitUntil(syncAll(env).then(() => syncStravaAll(env)).then(() => hourly(env, env.APP_ORIGIN, today())));
   },
 } satisfies ExportedHandler<Env>;
