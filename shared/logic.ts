@@ -239,6 +239,140 @@ export function sumBy(acts: ActivityLite[], from: string, to: string, field: "di
   return m;
 }
 
+// ---------- Monatsüberblick ----------
+
+/** Anzahl Tage im Monat "YYYY-MM". */
+export function daysInMonth(month: string): number {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+/** Monat "YYYY-MM" um n Monate verschoben. */
+export function addMonths(month: string, n: number): string {
+  const [y, m] = month.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return d.toISOString().slice(0, 7);
+}
+
+export type MonthTypeStat = { type: string; count: number; distance_m: number; duration_s: number };
+
+export type MonthStats = {
+  /** Zeitraum, der eingerechnet wurde (bei laufendem Monat bis heute). */
+  from: string;
+  to: string;
+  activities: { count: number; distance_m: number; duration_s: number; elevation_gain_m: number; calories: number; activeDays: number; byType: MonthTypeStat[] };
+  /** Tage mit Garmin-Werten im Zeitraum. */
+  days: number;
+  steps: { total: number | null; avg: number | null; days10k: number };
+  sleep: { avg_s: number | null; avgScore: number | null; nights: number; nights7h: number };
+  restingHr: number | null;
+  hrv: number | null;
+  stress: number | null;
+  bodyBattery: number | null;
+};
+
+const avg = (vals: (number | null | undefined)[]): number | null => {
+  const v = vals.filter((x): x is number => x != null && Number.isFinite(x) && x > 0);
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+};
+const avgAllowZero = (vals: (number | null | undefined)[]): number | null => {
+  const v = vals.filter((x): x is number => x != null && Number.isFinite(x));
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+};
+
+/** Summen und Durchschnitte für den Zeitraum from..to (beide inklusive, YYYY-MM-DD). */
+export function periodStats(from: string, to: string, acts: (ActivityLite & { calories?: number | null })[], metrics: DailyMetrics[]): MonthStats {
+  const a = acts.filter((x) => {
+    const d = x.start_time.slice(0, 10);
+    return d >= from && d <= to;
+  });
+  const m = metrics.filter((x) => x.date >= from && x.date <= to);
+  const byType = new Map<string, MonthTypeStat>();
+  for (const x of a) {
+    const t = byType.get(x.type) ?? { type: x.type, count: 0, distance_m: 0, duration_s: 0 };
+    t.count++;
+    t.distance_m += x.distance_m ?? 0;
+    t.duration_s += x.duration_s ?? 0;
+    byType.set(x.type, t);
+  }
+  const stepDays = m.filter((x) => x.steps != null);
+  const nights = m.filter((x) => (x.sleep_s ?? 0) > 0);
+  return {
+    from,
+    to,
+    activities: {
+      count: a.length,
+      distance_m: a.reduce((s, x) => s + (x.distance_m ?? 0), 0),
+      duration_s: a.reduce((s, x) => s + (x.duration_s ?? 0), 0),
+      elevation_gain_m: a.reduce((s, x) => s + (x.elevation_gain_m ?? 0), 0),
+      calories: a.reduce((s, x) => s + (x.calories ?? 0), 0),
+      activeDays: new Set(a.map((x) => x.start_time.slice(0, 10))).size,
+      byType: [...byType.values()].sort((p, q) => q.count - p.count || q.distance_m - p.distance_m),
+    },
+    days: m.length,
+    steps: {
+      total: stepDays.length ? stepDays.reduce((s, x) => s + (x.steps ?? 0), 0) : null,
+      avg: avgAllowZero(stepDays.map((x) => x.steps)),
+      days10k: stepDays.filter((x) => (x.steps ?? 0) >= 10000).length,
+    },
+    sleep: {
+      avg_s: avg(nights.map((x) => x.sleep_s)),
+      avgScore: avg(nights.map((x) => x.sleep_score)),
+      nights: nights.length,
+      nights7h: nights.filter((x) => (x.sleep_s ?? 0) >= 7 * 3600).length,
+    },
+    restingHr: avg(m.map((x) => x.resting_hr)),
+    hrv: avg(m.map((x) => x.hrv_avg)),
+    stress: avgAllowZero(m.map((x) => x.stress_avg)),
+    bodyBattery: avg(m.map((x) => x.body_battery_high)),
+  };
+}
+
+/**
+ * Monat "YYYY-MM" und Vergleich zum Vormonat. Läuft der Monat noch (today liegt darin),
+ * zählt er bis heute, und der Vormonat wird über dieselben Tage verglichen (1. bis heute),
+ * damit Summen fair bleiben.
+ */
+export function monthOverview(month: string, today: string, acts: (ActivityLite & { calories?: number | null })[], metrics: DailyMetrics[]) {
+  const from = month + "-01";
+  const last = `${month}-${String(daysInMonth(month)).padStart(2, "0")}`;
+  const running = today >= from && today <= last;
+  const to = running ? today : last;
+  const prevMonth = addMonths(month, -1);
+  const prevLastDay = daysInMonth(prevMonth);
+  const prevTo = `${prevMonth}-${String(running ? Math.min(Number(today.slice(8, 10)), prevLastDay) : prevLastDay).padStart(2, "0")}`;
+  return {
+    month,
+    running,
+    current: periodStats(from, to, acts, metrics),
+    previous: periodStats(prevMonth + "-01", prevTo, acts, metrics),
+  };
+}
+
+/**
+ * Woche ab Montag `week` (YYYY-MM-DD) und Vergleich zur Vorwoche. Läuft die Woche noch,
+ * zählt sie bis heute, und die Vorwoche wird über dieselben Wochentage verglichen.
+ */
+export function weekOverview(week: string, today: string, acts: (ActivityLite & { calories?: number | null })[], metrics: DailyMetrics[]) {
+  const from = weekStart(week);
+  const last = addDays(from, 6);
+  const running = today >= from && today <= last;
+  const to = running ? today : last;
+  const prevFrom = addDays(from, -7);
+  return {
+    week: from,
+    running,
+    current: periodStats(from, to, acts, metrics),
+    previous: periodStats(prevFrom, addDays(to, -7), acts, metrics),
+  };
+}
+
+/** Veränderung in Prozent, null wenn kein sinnvoller Vergleich möglich ist. */
+export function pctChange(cur: number | null | undefined, prev: number | null | undefined): number | null {
+  if (cur == null || prev == null || prev === 0) return null;
+  return Math.round(((cur - prev) / prev) * 100);
+}
+
 // ---------- Bestzeiten (aus Ø-Pace geschätzt) ----------
 
 export function bestEfforts(acts: ActivityLite[]): { label: string; seconds: number }[] {
