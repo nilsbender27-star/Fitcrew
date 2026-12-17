@@ -3,6 +3,7 @@ import type { TabProps } from "../App";
 import { api } from "../api";
 import { Bar, Loading, TYPE_LABEL, todayIso, useLoad } from "../util";
 import { addDays } from "../../shared/logic";
+import Meetups from "./Meetups";
 
 type Session = { id: number; date: string; kind: string; title: string; detail: string | null; done: number; plan_id: number | null; coach_note: string | null };
 type PlanT = { id: number; title: string; goal: string | null; goal_date: string | null; mine: boolean; members: { id: number; name: string; done: number; total: number }[] };
@@ -13,14 +14,15 @@ const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const KINDS = ["run", "strength", "ride", "swim", "mobility", "rest"];
 
 export default function Plan(props: TabProps) {
-  const [seg, setSeg] = useState<"plan" | "strength">("plan");
+  const [seg, setSeg] = useState<"plan" | "meet" | "strength">("plan");
   return (
     <>
       <div className="seg">
         <button className={seg === "plan" ? "on" : ""} onClick={() => setSeg("plan")}>Mein Plan</button>
+        <button className={seg === "meet" ? "on" : ""} onClick={() => setSeg("meet")}>Gemeinsam</button>
         <button className={seg === "strength" ? "on" : ""} onClick={() => setSeg("strength")}>Kraft-Log</button>
       </div>
-      {seg === "plan" ? <Week {...props} /> : <Strength {...props} />}
+      {seg === "plan" ? <Week {...props} /> : seg === "meet" ? <Meetups {...props} /> : <Strength {...props} />}
     </>
   );
 }

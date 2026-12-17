@@ -63,6 +63,35 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
   const [name, setName] = useState(me.name);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
+  const backfill = async () => {
+    setBusy(true);
+    let acts = 0;
+    let days = 0;
+    try {
+      let cursor: number | string | null = 0;
+      do {
+        setProgress(`Aktivitäten: ${acts} geholt …`);
+        const r: { imported: number; next: number | null } = await api("/me/garmin/backfill", { body: { kind: "activities", cursor } });
+        acts += r.imported;
+        cursor = r.next;
+      } while (cursor !== null);
+      cursor = null;
+      do {
+        setProgress(`${acts} Aktivitäten geholt. Schlaf und Tageswerte: ${days} Tage …`);
+        const r: { imported: number; next: string | null } = await api("/me/garmin/backfill", { body: { kind: "days", cursor } });
+        days += r.imported;
+        cursor = r.next;
+      } while (cursor !== null);
+      notify(`Fertig: ${acts} Aktivitäten und ${days} Tage Schlaf und Werte`);
+      reloadMe();
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setProgress(null);
+      setBusy(false);
+    }
+  };
   const run = async (fn: () => Promise<unknown>, msg: string) => {
     setBusy(true);
     try {
@@ -105,6 +134,10 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
             <div className="grid2">
               <button className="btn ghost" disabled={busy} onClick={() => run(() => api("/me/garmin/sync", { body: {} }), "Garmin synchronisiert")}>Jetzt syncen</button>
               <button className="btn danger" disabled={busy} onClick={() => confirm("Garmin trennen? Deine bisherigen Daten bleiben.") && run(() => api("/me/garmin", { method: "DELETE" }), "Garmin getrennt")}>Trennen</button>
+            </div>
+            <button className="btn ghost" disabled={busy} onClick={backfill}>Ältere Daten holen</button>
+            <div className="small muted">
+              {progress ?? "Holt deine Aktivitäten der letzten 2 Jahre und Schlaf, HRV und Body Battery der letzten 90 Tage. Dauert ein bis zwei Minuten, lass die App so lange offen."}
             </div>
           </>
         ) : null}
