@@ -19,6 +19,9 @@ export default defineConfig(({ mode }) => ({
       GARMIN_API_BASE: bindings.text(process.env.GARMIN_MOCK ?? "https://personal.connectapi.garmin.com"),
       // 32 Byte als Base64 (openssl rand -base64 32), verschlüsselt die Garmin-Schlüssel
       ENCRYPTION_KEY: bindings.secret(),
+      // Schlüsselpaar für Push-Mitteilungen, erzeugen mit "npm run push:keys"
+      VAPID_PUBLIC_KEY: bindings.secret(),
+      VAPID_PRIVATE_KEY: bindings.secret(),
       // Nur bei "npm run dev": Login ohne Cloudflare Access als diese Person
       // (andere Personen per Header X-Dev-User). In Produktion immer leer.
       DEV_USER_EMAIL: bindings.text(mode === "development" ? "dev@example.com" : ""),

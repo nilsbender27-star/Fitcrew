@@ -9,7 +9,8 @@
     "deploy": "npm run build && cf deploy",
     "db:migrate:local": "cf d1 migrations apply 1e0eade6-9d7d-4863-b46b-827cc5eb4298 --local",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "push:keys": "node scripts/push-keys.mjs"
   },
   "dependencies": {
     "@garmin/fitsdk": "^21.223.0",

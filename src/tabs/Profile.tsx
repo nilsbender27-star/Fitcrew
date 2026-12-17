@@ -1,6 +1,63 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { TabProps } from "../App";
 import { api } from "../api";
+import { currentSubscription, disablePush, enablePush, isIos, isStandalone, pushSupported } from "../pwa";
+
+function Notifications({ notify }: { notify: (msg: string) => void }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    currentSubscription().then((s) => setOn(!!s && Notification.permission === "granted"), () => setOn(false));
+  }, []);
+  const needsInstall = isIos() && !isStandalone();
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      if (on) {
+        await disablePush();
+        setOn(false);
+        notify("Mitteilungen aus");
+      } else {
+        await enablePush();
+        setOn(true);
+        notify("Mitteilungen an");
+      }
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const test = async () => {
+    setBusy(true);
+    try {
+      await api("/push/test", { body: {} });
+      notify("Test geschickt");
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card">
+      <div className="between" style={{ alignItems: "center" }}>
+        <div style={{ fontWeight: 600 }}>Mitteilungen</div>
+        {!needsInstall && pushSupported() && (
+          <button className={"switch" + (on ? " on" : "")} role="switch" aria-checked={!!on} aria-label="Mitteilungen" disabled={busy || on === null} onClick={toggle} />
+        )}
+      </div>
+      <div className="small muted" style={{ lineHeight: 1.45 }}>
+        {needsInstall
+          ? "Auf dem iPhone gehen Mitteilungen nur, wenn FitCrew auf dem Home-Bildschirm liegt: in Safari Teilen → Zum Home-Bildschirm, dann von dort öffnen."
+          : !pushSupported()
+            ? "Dieser Browser kann keine Mitteilungen."
+            : "Bei Kudos und Kommentaren zu deinen Aktivitäten und bei Freundschaftsanfragen. Gilt nur für dieses Gerät."}
+      </div>
+      {on && <button className="btn ghost small" disabled={busy} onClick={test}>Test-Mitteilung schicken</button>}
+    </div>
+  );
+}
 
 export default function Profile({ me, notify, reloadMe }: TabProps) {
   const [name, setName] = useState(me.name);
@@ -55,6 +112,9 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
         <div className="small muted">Angemeldet als {me.email}</div>
         <button className="btn ghost" disabled={busy || name.trim() === me.name}>Speichern</button>
       </form>
+
+      <div className="section">App</div>
+      <Notifications notify={notify} />
 
       <div className="section">Datenquellen</div>
       <div className="card">
