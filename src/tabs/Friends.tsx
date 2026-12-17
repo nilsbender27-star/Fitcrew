@@ -29,7 +29,7 @@ export default function Friends({ notify }: TabProps) {
   if (!data) return <Loading error={error} />;
 
   const share = async () => {
-    const text = `Komm in meine FitCrew! Öffne ${location.origin} und gib unter Freunde meinen Code ein: ${data.inviteCode}`;
+    const text = `Komm in meine FitCrew! Öffne ${location.origin} und gib unter Crew → Freunde meinen Code ein: ${data.inviteCode}`;
     try {
       if (navigator.share) await navigator.share({ title: "FitCrew", text });
       else {

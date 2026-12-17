@@ -144,7 +144,7 @@ function NewChallenge({ notify, onDone }: { notify: (m: string) => void; onDone:
       )}
       <label className="field">Name (optional)<input className="input" value={f.title} maxLength={80} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="z. B. Dezember-Schrittduell" /></label>
       <div className="label">Wen lädst du ein?</div>
-      {friends.data?.friends.length === 0 && <div className="small muted">Erst unter Freunde jemanden hinzufügen.</div>}
+      {friends.data?.friends.length === 0 && <div className="small muted">Erst unter Crew → Freunde jemanden hinzufügen.</div>}
       <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
         {friends.data?.friends.map((fr) => (
           <button type="button" key={fr.id} className={"pill" + (members.includes(fr.id) ? " on" : "")} onClick={() => setMembers(members.includes(fr.id) ? members.filter((x) => x !== fr.id) : [...members, fr.id])}>{fr.name}</button>

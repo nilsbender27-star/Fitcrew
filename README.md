@@ -101,7 +101,7 @@ Neue Versionen kommen mit jedem `npm run deploy` von selbst. Ändert sich `publi
 
 Ohne `ACCESS_AUD` lässt der Worker in Produktion niemanden rein.
 
-Einen neuen Freund lädst du so ein: Erst seine E-Mail in der Access-Regel freigeben, dann schickst du ihm deinen Einladungscode aus dem Tab Freunde.
+Einen neuen Freund lädst du so ein: Erst seine E-Mail in der Access-Regel freigeben, dann schickst du ihm deinen Einladungscode unter Crew → Freunde.
 
 ## Kosten (Free-Plan, Stand Dezember 2026)
 
