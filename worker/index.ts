@@ -640,6 +640,106 @@ app.delete("/plans/:id", async (c) => {
   return c.json({ ok: true });
 });
 
+// ---------- Feste Trainingspläne (Vorlagen) ----------
+// Ein Plan speichert Übungen mit Sätzen, Wiederholungen und Gewicht. Starten legt eine Einheit an
+// und kopiert die Übungen vorausgefüllt in den Kraft-Log. Ändert man dort Gewicht oder Wiederholungen,
+// merkt sich der Plan die neuen Werte fürs nächste Mal.
+
+const TEMPLATE_KINDS = ["strength", "run", "ride", "swim", "mobility"];
+type TemplateExercise = { name: string; sets: number; reps: number; weightKg: number };
+
+function templateBody(b: Record<string, unknown>) {
+  const kind = str(b.kind ?? "strength", "Art", 20)!;
+  if (!TEMPLATE_KINDS.includes(kind)) throw new HttpError(400, "Art ist ungültig");
+  const raw = Array.isArray(b.exercises) ? (b.exercises as unknown[]) : [];
+  if (raw.length > 30) throw new HttpError(400, "Höchstens 30 Übungen pro Plan");
+  const exercises: TemplateExercise[] = raw.map((x) => {
+    const e = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    return {
+      name: str(e.name, "Übung", 80)!,
+      sets: Math.round(numIn(e.sets, "Sätze", 1, 30)),
+      reps: Math.round(numIn(e.reps, "Wiederholungen", 1, 500)),
+      weightKg: numIn(e.weightKg ?? 0, "Gewicht", 0, 1000),
+    };
+  });
+  if (kind === "strength" && !exercises.length) throw new HttpError(400, "Füge mindestens eine Übung hinzu");
+  return { name: str(b.name, "Name", 80)!, kind, note: str(b.note, "Notiz", 300, false), exercises };
+}
+
+function insertTemplateExercises(db: D1Database, templateId: number, exercises: TemplateExercise[]) {
+  return exercises.map((e, i) =>
+    db.prepare("INSERT INTO template_exercises (template_id, position, name, sets, reps, weight_kg) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(templateId, i, e.name, e.sets, e.reps, e.weightKg),
+  );
+}
+
+app.get("/templates", async (c) => {
+  const me = c.get("user").id;
+  const db = c.env.DB;
+  const [{ results: templates }, { results: exercises }] = await Promise.all([
+    db.prepare("SELECT id, name, kind, note, last_used FROM templates WHERE user_id = ? ORDER BY COALESCE(last_used, '') DESC, id DESC").bind(me).all<{ id: number }>(),
+    db.prepare("SELECT e.template_id, e.name, e.sets, e.reps, e.weight_kg FROM template_exercises e JOIN templates t ON t.id = e.template_id WHERE t.user_id = ? ORDER BY e.template_id, e.position")
+      .bind(me).all<{ template_id: number; name: string; sets: number; reps: number; weight_kg: number }>(),
+  ]);
+  return c.json({
+    templates: templates.map((t) => ({
+      ...t,
+      exercises: exercises.filter((e) => e.template_id === t.id).map((e) => ({ name: e.name, sets: e.sets, reps: e.reps, weightKg: e.weight_kg })),
+    })),
+  });
+});
+
+app.post("/templates", async (c) => {
+  const t = templateBody(await body(c));
+  const db = c.env.DB;
+  const r = await db.prepare("INSERT INTO templates (user_id, name, kind, note) VALUES (?, ?, ?, ?) RETURNING id")
+    .bind(c.get("user").id, t.name, t.kind, t.note).first<{ id: number }>();
+  if (t.exercises.length) await db.batch(insertTemplateExercises(db, r!.id, t.exercises));
+  return c.json({ id: r!.id });
+});
+
+app.put("/templates/:id", async (c) => {
+  const t = templateBody(await body(c));
+  const id = Number(c.req.param("id"));
+  const db = c.env.DB;
+  const r = await db.prepare("UPDATE templates SET name = ?, kind = ?, note = ? WHERE id = ? AND user_id = ?").bind(t.name, t.kind, t.note, id, c.get("user").id).run();
+  if (!r.meta.changes) throw new HttpError(404, "Plan nicht gefunden");
+  await db.batch([db.prepare("DELETE FROM template_exercises WHERE template_id = ?").bind(id), ...insertTemplateExercises(db, id, t.exercises)]);
+  return c.json({ ok: true });
+});
+
+app.delete("/templates/:id", async (c) => {
+  await c.env.DB.prepare("DELETE FROM templates WHERE id = ? AND user_id = ?").bind(Number(c.req.param("id")), c.get("user").id).run();
+  return c.json({ ok: true });
+});
+
+app.post("/templates/:id/start", async (c) => {
+  const b = await body(c);
+  const me = c.get("user").id;
+  const id = Number(c.req.param("id"));
+  const d = b.date == null ? today() : date(b.date);
+  const db = c.env.DB;
+  const t = await db.prepare("SELECT id, name, kind, note FROM templates WHERE id = ? AND user_id = ?").bind(id, me)
+    .first<{ id: number; name: string; kind: string; note: string | null }>();
+  if (!t) throw new HttpError(404, "Plan nicht gefunden");
+  // Schon an diesem Tag gestartet: dieselbe Einheit weiterführen statt doppelt anlegen
+  const existing = await db.prepare("SELECT id FROM sessions WHERE user_id = ? AND template_id = ? AND date = ?").bind(me, id, d).first<{ id: number }>();
+  if (existing) return c.json({ sessionId: existing.id, date: d, kind: t.kind, existing: true });
+  const { results: ex } = await db.prepare("SELECT name, sets, reps, weight_kg FROM template_exercises WHERE template_id = ? ORDER BY position").bind(id)
+    .all<{ name: string; sets: number; reps: number; weight_kg: number }>();
+  const detail = ex.length ? `${ex.length} Übung${ex.length === 1 ? "" : "en"}` + (t.note ? ` · ${t.note}` : "") : t.note;
+  const s = await db.prepare("INSERT INTO sessions (user_id, date, kind, title, detail, template_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
+    .bind(me, d, t.kind, t.name, detail?.slice(0, 300) ?? null, id).first<{ id: number }>();
+  await db.batch([
+    db.prepare("UPDATE templates SET last_used = ? WHERE id = ? AND (last_used IS NULL OR last_used < ?)").bind(d, id, d),
+    ...ex.map((e) =>
+      db.prepare("INSERT INTO exercises (user_id, session_id, date, name, sets, reps, weight_kg) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(me, s!.id, d, e.name, e.sets, e.reps, e.weight_kg),
+    ),
+  ]);
+  return c.json({ sessionId: s!.id, date: d, kind: t.kind, existing: false });
+});
+
 // ---------- Gemeinsamer Kalender ----------
 // Termine liegen in der Tabelle meetups. Sichtbarkeit pro Termin:
 //   friends: Freunde sehen alles und können mitmachen
@@ -842,12 +942,18 @@ app.delete("/meetups/:id", async (c) => {
 app.get("/exercises", async (c) => {
   const d = c.req.query("date") && DATE_RE.test(c.req.query("date")!) ? c.req.query("date")! : today();
   const { results } = await c.env.DB.prepare("SELECT * FROM exercises WHERE user_id = ? AND date = ? ORDER BY id").bind(c.get("user").id, d).all();
+  // Einheiten des Tages mit Übungen, damit der Kraft-Log gestartete Pläne als Block zeigen kann
+  const { results: workouts } = await c.env.DB.prepare(
+    "SELECT id, title, done, template_id FROM sessions WHERE user_id = ? AND date = ? AND EXISTS (SELECT 1 FROM exercises e WHERE e.session_id = sessions.id) ORDER BY id",
+  )
+    .bind(c.get("user").id, d)
+    .all();
   const { results: recent } = await c.env.DB.prepare(
     "SELECT name, MAX(weight_kg) AS best_kg, MAX(date) AS last FROM exercises WHERE user_id = ? GROUP BY name ORDER BY last DESC LIMIT 20",
   )
     .bind(c.get("user").id)
     .all();
-  return c.json({ date: d, exercises: results, recent });
+  return c.json({ date: d, exercises: results, workouts, recent });
 });
 
 app.post("/exercises", async (c) => {
@@ -867,7 +973,22 @@ app.patch("/exercises/:id", async (c) => {
   if ("reps" in b) (sets.push("reps = ?"), vals.push(Math.round(numIn(b.reps, "Wiederholungen", 1, 500))));
   if ("weightKg" in b) (sets.push("weight_kg = ?"), vals.push(numIn(b.weightKg, "Gewicht", 0, 1000)));
   if (!sets.length) throw new HttpError(400, "Nichts zu ändern");
-  await c.env.DB.prepare(`UPDATE exercises SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).bind(...vals, Number(c.req.param("id")), c.get("user").id).run();
+  const id = Number(c.req.param("id"));
+  const me = c.get("user").id;
+  const db = c.env.DB;
+  const r = await db.prepare(`UPDATE exercises SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).bind(...vals, id, me).run();
+  if (!r.meta.changes) throw new HttpError(404, "Übung nicht gefunden");
+  const ex = await db.prepare("SELECT e.session_id, e.name, e.reps, e.weight_kg, s.template_id FROM exercises e LEFT JOIN sessions s ON s.id = e.session_id WHERE e.id = ?")
+    .bind(id).first<{ session_id: number | null; name: string; reps: number; weight_kg: number; template_id: number | null }>();
+  const follow: D1PreparedStatement[] = [];
+  // Alle Sätze aller Übungen geschafft: Einheit im Wochenplan abhaken (und umgekehrt)
+  if (ex?.session_id && ("doneSets" in b || "sets" in b))
+    follow.push(db.prepare("UPDATE sessions SET done = (SELECT MIN(done_sets >= sets) FROM exercises WHERE session_id = ?1) WHERE id = ?1 AND user_id = ?2").bind(ex.session_id, me));
+  // Neues Gewicht oder neue Wiederholungen gelten beim nächsten Start des Plans
+  if (ex?.template_id && ("weightKg" in b || "reps" in b))
+    follow.push(db.prepare("UPDATE template_exercises SET weight_kg = ?, reps = ? WHERE template_id = (SELECT id FROM templates WHERE id = ? AND user_id = ?) AND name = ?")
+      .bind(ex.weight_kg, ex.reps, ex.template_id, me, ex.name));
+  if (follow.length) await db.batch(follow);
   return c.json({ ok: true });
 });
 

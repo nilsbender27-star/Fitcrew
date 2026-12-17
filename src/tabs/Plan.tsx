@@ -4,28 +4,192 @@ import { api } from "../api";
 import { Bar, Loading, TYPE_LABEL, todayIso, useLoad } from "../util";
 import { addDays } from "../../shared/logic";
 
-type Session = { id: number; date: string; kind: string; title: string; detail: string | null; done: number; plan_id: number | null; coach_note: string | null };
+type Session = { id: number; date: string; kind: string; title: string; detail: string | null; done: number; plan_id: number | null; coach_note: string | null; template_id: number | null };
 type PlanT = { id: number; title: string; goal: string | null; goal_date: string | null; mine: boolean; members: { id: number; name: string; done: number; total: number }[] };
 type PlanData = { weekStart: string; sessions: Session[]; plans: PlanT[]; coach: { message: string } | null };
-type Exercise = { id: number; name: string; sets: number; reps: number; weight_kg: number; done_sets: number };
+type Exercise = { id: number; session_id: number | null; name: string; sets: number; reps: number; weight_kg: number; done_sets: number };
+type Workout = { id: number; title: string; done: number; template_id: number | null };
 
 const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const KINDS = ["run", "strength", "ride", "swim", "mobility", "rest"];
 
+type TplExercise = { name: string; sets: number; reps: number; weightKg: number };
+type Template = { id: number; name: string; kind: string; note: string | null; last_used: string | null; exercises: TplExercise[] };
+type Draft = { id?: number; name: string; kind: string; note: string; exercises: { name: string; sets: string; reps: string; kg: string }[] };
+type Seg = "plan" | "templates" | "strength";
+type Nav = { go: (seg: Seg, logDate?: string) => void; editDraft: (d: Draft) => void };
+
+const TPL_KINDS = ["strength", "run", "ride", "swim", "mobility"];
+const kgLabel = (kg: number) => (kg ? `${kg.toLocaleString("de-DE")} kg` : "KG");
+
 export default function Plan(props: TabProps) {
-  const [seg, setSeg] = useState<"plan" | "strength">("plan");
+  const [seg, setSeg] = useState<Seg>("plan");
+  const [logDate, setLogDate] = useState(todayIso());
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const nav: Nav = {
+    go: (next, d) => (d && setLogDate(d), setSeg(next), window.scrollTo(0, 0)),
+    editDraft: (d) => (setDraft(d), setSeg("templates"), window.scrollTo(0, 0)),
+  };
   return (
     <>
       <div className="seg">
-        <button className={seg === "plan" ? "on" : ""} onClick={() => setSeg("plan")}>Mein Plan</button>
+        <button className={seg === "plan" ? "on" : ""} onClick={() => setSeg("plan")}>Woche</button>
+        <button className={seg === "templates" ? "on" : ""} onClick={() => setSeg("templates")}>Meine Pläne</button>
         <button className={seg === "strength" ? "on" : ""} onClick={() => setSeg("strength")}>Kraft-Log</button>
       </div>
-      {seg === "plan" ? <Week {...props} /> : <Strength {...props} />}
+      {seg === "plan" && <Week {...props} nav={nav} />}
+      {seg === "templates" && <Templates {...props} nav={nav} draft={draft} setDraft={setDraft} />}
+      {seg === "strength" && <Strength {...props} nav={nav} date={logDate} setDate={setLogDate} />}
     </>
   );
 }
 
-function Week({ notify, me }: TabProps) {
+/** Startet einen gespeicherten Plan an einem Tag. Kraftpläne öffnen danach den Kraft-Log. */
+async function startTemplate(t: Template, date: string, nav: Nav, notify: (m: string) => void) {
+  try {
+    const r = await api<{ existing: boolean }>(`/templates/${t.id}/start`, { body: { date } });
+    if (t.exercises.length) {
+      notify(r.existing ? `${t.name} läuft schon, weiter geht's` : `${t.name} gestartet`);
+      nav.go("strength", date);
+    } else {
+      notify(r.existing ? "Ist schon im Plan" : `${t.name} steht im Plan`);
+      nav.go("plan");
+    }
+  } catch (e) {
+    notify((e as Error).message);
+  }
+}
+
+function Templates({ notify, nav, draft, setDraft }: TabProps & { nav: Nav; draft: Draft | null; setDraft: (d: Draft | null) => void }) {
+  const { data, error, reload } = useLoad<{ templates: Template[] }>("/templates");
+  const [busy, setBusy] = useState<number | null>(null);
+  if (draft) return <TemplateEditor draft={draft} notify={notify} onDone={() => (setDraft(null), reload())} />;
+  if (!data) return <Loading error={error} />;
+  const t = todayIso();
+  const blank: Draft = { name: "", kind: "strength", note: "", exercises: [{ name: "", sets: "3", reps: "10", kg: "" }] };
+  return (
+    <>
+      {data.templates.length === 0 && (
+        <div className="empty">
+          Hier speicherst du feste Trainingspläne, zum Beispiel „Push“, „Pull“ und „Beine“, mit Übungen, Sätzen, Wiederholungen und Gewicht.
+          Danach reicht ein Tipp auf <b>Starten</b>, und alles steht vorausgefüllt im Kraft-Log zum Abhaken.
+        </div>
+      )}
+      {data.templates.map((p) => (
+        <div key={p.id} className="card">
+          <div className="between">
+            <div className="grow">
+              <div className="small muted">
+                {[TYPE_LABEL[p.kind] ?? p.kind, p.last_used ? `${p.last_used > t ? "geplant" : "zuletzt"} ${p.last_used === t ? "heute" : new Date(p.last_used + "T12:00:00").toLocaleDateString("de-DE", { day: "numeric", month: "short" })}` : "noch nie gestartet"].join(" · ")}
+              </div>
+              <div className="title">{p.name}</div>
+            </div>
+            <button className="btn ghost small" onClick={() => setDraft(toDraft(p))}>Bearbeiten</button>
+          </div>
+          {p.note && <div className="small muted">{p.note}</div>}
+          {p.exercises.length > 0 && (
+            <div className="tpl-list">
+              {p.exercises.map((e, i) => (
+                <div key={i} className="between small">
+                  <span className="grow">{e.name}</span>
+                  <span className="muted">{e.sets} × {e.reps}{e.weightKg ? ` · ${e.weightKg.toLocaleString("de-DE")} kg` : ""}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <button className="btn" disabled={busy === p.id} onClick={async () => (setBusy(p.id), await startTemplate(p, t, nav, notify), setBusy(null))}>
+            Training starten
+          </button>
+        </div>
+      ))}
+      <button className="btn ghost" onClick={() => setDraft(blank)}>+ Neuer Trainingsplan</button>
+    </>
+  );
+}
+
+const toDraft = (p: Template): Draft => ({
+  id: p.id, name: p.name, kind: p.kind, note: p.note ?? "",
+  exercises: p.exercises.map((e) => ({ name: e.name, sets: String(e.sets), reps: String(e.reps), kg: e.weightKg ? String(e.weightKg).replace(".", ",") : "" })),
+});
+
+function TemplateEditor({ draft, notify, onDone }: { draft: Draft; notify: (m: string) => void; onDone: () => void }) {
+  const [f, setF] = useState(draft);
+  const recent = useLoad<{ recent: { name: string; best_kg: number }[] }>(`/exercises?date=${todayIso()}`);
+  const setEx = (i: number, patch: Partial<Draft["exercises"][number]>) => setF({ ...f, exercises: f.exercises.map((e, j) => (j === i ? { ...e, ...patch } : e)) });
+  const move = (i: number, d: -1 | 1) => {
+    const ex = [...f.exercises];
+    [ex[i], ex[i + d]] = [ex[i + d]!, ex[i]!];
+    setF({ ...f, exercises: ex });
+  };
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const exercises = f.exercises.filter((x) => x.name.trim()).map((x) => ({
+      name: x.name.trim(), sets: Number(x.sets), reps: Number(x.reps), weightKg: Number((x.kg || "0").replace(",", ".")),
+    }));
+    try {
+      const b = { name: f.name, kind: f.kind, note: f.note, exercises };
+      if (f.id) await api(`/templates/${f.id}`, { method: "PUT", body: b });
+      else await api("/templates", { body: b });
+      notify("Plan gespeichert");
+      onDone();
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  };
+  const remove = async () => {
+    if (!f.id || !confirm(`„${f.name}“ löschen? Bisherige Trainings bleiben im Kraft-Log.`)) return;
+    try {
+      await api(`/templates/${f.id}`, { method: "DELETE" });
+      onDone();
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  };
+  return (
+    <form className="card hl" onSubmit={save}>
+      <div style={{ fontWeight: 600, fontSize: 14 }}>{f.id ? "Plan bearbeiten" : "Neuer Trainingsplan"}</div>
+      <div className="grid2">
+        <label className="field">Name<input className="input" required value={f.name} maxLength={80} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="z. B. Push" /></label>
+        <label className="field">Art
+          <select className="input" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>
+            {TPL_KINDS.map((k) => <option key={k} value={k}>{TYPE_LABEL[k]}</option>)}
+          </select>
+        </label>
+      </div>
+      <label className="field">Notiz<input className="input" value={f.note} maxLength={300} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder={f.kind === "strength" ? "z. B. 90 s Pause zwischen den Sätzen" : "z. B. 6 × 800 m in 4:30 /km"} /></label>
+      <div className="label">Übungen</div>
+      <datalist id="tpl-recent">{recent.data?.recent.map((r) => <option key={r.name} value={r.name} />)}</datalist>
+      {f.exercises.map((x, i) => (
+        <div key={i} className="tpl-ex">
+          <div className="row">
+            <input className="input grow" list="tpl-recent" aria-label={`Übung ${i + 1}`} value={x.name} maxLength={80} placeholder="z. B. Bankdrücken"
+              onChange={(e) => {
+                const r = recent.data?.recent.find((y) => y.name === e.target.value);
+                setEx(i, { name: e.target.value, kg: r && !x.kg ? String(r.best_kg).replace(".", ",") : x.kg });
+              }} />
+            <button type="button" className="btn ghost small" aria-label="Nach oben" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+            <button type="button" className="btn danger small" aria-label="Übung entfernen" onClick={() => setF({ ...f, exercises: f.exercises.filter((_, j) => j !== i) })}>×</button>
+          </div>
+          <div className="grid3">
+            <label className="field">Sätze<input className="input" inputMode="numeric" value={x.sets} onChange={(e) => setEx(i, { sets: e.target.value })} /></label>
+            <label className="field">Wdh.<input className="input" inputMode="numeric" value={x.reps} onChange={(e) => setEx(i, { reps: e.target.value })} /></label>
+            <label className="field">kg<input className="input" inputMode="decimal" value={x.kg} placeholder="0" onChange={(e) => setEx(i, { kg: e.target.value })} /></label>
+          </div>
+        </div>
+      ))}
+      <button type="button" className="btn ghost small" onClick={() => setF({ ...f, exercises: [...f.exercises, { name: "", sets: f.exercises.at(-1)?.sets ?? "3", reps: f.exercises.at(-1)?.reps ?? "10", kg: "" }] })}>
+        + Übung
+      </button>
+      <div className="grid2">
+        <button type="button" className="btn ghost" onClick={onDone}>Abbrechen</button>
+        <button className="btn">Speichern</button>
+      </div>
+      {f.id && <button type="button" className="btn danger small" onClick={remove}>Plan löschen</button>}
+    </form>
+  );
+}
+
+function Week({ notify, me, nav }: TabProps & { nav: Nav }) {
   const [week, setWeek] = useState(todayIso());
   const { data, error, reload } = useLoad<PlanData>(`/plan?week=${week}`);
   const [editing, setEditing] = useState(false);
@@ -83,7 +247,7 @@ function Week({ notify, me }: TabProps) {
         </div>
         <button className="btn ghost small" onClick={() => setEditing(!editing)}>{editing ? "Fertig" : "Bearbeiten"}</button>
       </div>
-      {editing && <NewSession weekStart={data.weekStart} plans={data.plans} onDone={reload} notify={notify} />}
+      {editing && <NewSession weekStart={data.weekStart} plans={data.plans} onDone={reload} notify={notify} nav={nav} />}
       {data.sessions.length === 0 && !editing && <div className="empty">Diese Woche ist noch leer. Tippe auf Bearbeiten, um Einheiten anzulegen.</div>}
       {data.sessions.map((s) => {
         const dow = DAYS[(new Date(s.date + "T12:00:00").getDay() + 6) % 7];
@@ -96,6 +260,9 @@ function Week({ notify, me }: TabProps) {
               <div style={{ fontWeight: 600, fontSize: 15 }}>{s.title}</div>
               <div className="small muted">{[TYPE_LABEL[s.kind] ?? s.kind, s.detail, s.coach_note].filter(Boolean).join(" · ")}</div>
             </div>
+            {!editing && s.template_id != null && s.kind === "strength" && (
+              <button className="btn ghost small" onClick={() => nav.go("strength", s.date)}>Öffnen</button>
+            )}
             {editing ? (
               <button className="btn danger small" aria-label="Einheit löschen" onClick={() => run(() => api(`/sessions/${s.id}`, { method: "DELETE" }))}>×</button>
             ) : (
@@ -110,8 +277,20 @@ function Week({ notify, me }: TabProps) {
   );
 }
 
-function NewSession({ weekStart, plans, onDone, notify }: { weekStart: string; plans: PlanT[]; onDone: () => void; notify: (m: string) => void }) {
+function NewSession({ weekStart, plans, onDone, notify, nav }: { weekStart: string; plans: PlanT[]; onDone: () => void; notify: (m: string) => void; nav: Nav }) {
   const t = todayIso();
+  const templates = useLoad<{ templates: Template[] }>("/templates");
+  const [tplDate, setTplDate] = useState(t >= weekStart && t <= addDays(weekStart, 6) ? t : weekStart);
+  const dayOptions = DAYS.map((d, i) => <option key={d} value={addDays(weekStart, i)}>{d}, {new Date(addDays(weekStart, i) + "T12:00:00").toLocaleDateString("de-DE", { day: "numeric", month: "numeric" })}</option>);
+  const schedule = async (tpl: Template) => {
+    try {
+      const r = await api<{ existing: boolean }>(`/templates/${tpl.id}/start`, { body: { date: tplDate } });
+      notify(r.existing ? "Steht an dem Tag schon im Plan" : `${tpl.name} eingeplant`);
+      onDone();
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  };
   const [f, setF] = useState({ date: t >= weekStart && t <= addDays(weekStart, 6) ? t : weekStart, kind: "run", title: "", detail: "", plan: plans[0]?.id ? String(plans[0].id) : "" });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const save = async (e: React.FormEvent) => {
@@ -125,12 +304,28 @@ function NewSession({ weekStart, plans, onDone, notify }: { weekStart: string; p
     }
   };
   return (
+    <>
+    <div className="card hl">
+      <div style={{ fontWeight: 600, fontSize: 14 }}>Gespeicherten Plan einplanen</div>
+      {templates.data && templates.data.templates.length === 0 ? (
+        <div className="small muted">
+          Noch keine festen Pläne. <button type="button" className="linkbtn" onClick={() => nav.go("templates")}>Unter „Meine Pläne“ anlegen</button>
+        </div>
+      ) : (
+        <>
+          <label className="field">Tag<select className="input" value={tplDate} onChange={(e) => setTplDate(e.target.value)}>{dayOptions}</select></label>
+          <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+            {templates.data?.templates.map((tpl) => <button type="button" key={tpl.id} className="pill" onClick={() => schedule(tpl)}>+ {tpl.name}</button>)}
+          </div>
+        </>
+      )}
+    </div>
     <form className="card hl" onSubmit={save}>
       <div style={{ fontWeight: 600, fontSize: 14 }}>Eigene Einheit anlegen</div>
       <div className="grid2">
         <label className="field">Tag
           <select className="input" value={f.date} onChange={set("date")}>
-            {DAYS.map((d, i) => <option key={d} value={addDays(weekStart, i)}>{d}, {new Date(addDays(weekStart, i) + "T12:00:00").toLocaleDateString("de-DE", { day: "numeric", month: "numeric" })}</option>)}
+            {dayOptions}
           </select>
         </label>
         <label className="field">Art
@@ -151,6 +346,7 @@ function NewSession({ weekStart, plans, onDone, notify }: { weekStart: string; p
       )}
       <button className="btn">Zum Plan hinzufügen</button>
     </form>
+    </>
   );
 }
 
@@ -196,10 +392,11 @@ function NewPlan({ onDone, notify }: { onDone: () => void; notify: (m: string) =
   );
 }
 
-function Strength({ notify }: TabProps) {
-  const [date, setDate] = useState(todayIso());
-  const { data, error, reload, setData } = useLoad<{ exercises: Exercise[]; recent: { name: string; best_kg: number }[] }>(`/exercises?date=${date}`);
+function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: string; setDate: (d: string) => void }) {
+  const { data, error, reload, setData } = useLoad<{ exercises: Exercise[]; workouts: Workout[]; recent: { name: string; best_kg: number }[] }>(`/exercises?date=${date}`);
+  const templates = useLoad<{ templates: Template[] }>("/templates");
   const [f, setF] = useState({ name: "", sets: "3", reps: "10", kg: "" });
+  const [edit, setEdit] = useState<{ id: number; reps: string; kg: string } | null>(null);
   const run = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
@@ -210,49 +407,100 @@ function Strength({ notify }: TabProps) {
   };
   if (!data) return <Loading error={error} />;
   const ex = data.exercises;
-  const done = ex.reduce((a, e) => a + e.done_sets, 0);
+  const done = ex.reduce((a, e) => a + Math.min(e.done_sets, e.sets), 0);
   const total = ex.reduce((a, e) => a + e.sets, 0);
   const volume = ex.reduce((a, e) => a + e.done_sets * e.reps * e.weight_kg, 0);
   const toggleSet = (e: Exercise, i: number) => {
     const next = i < e.done_sets && e.done_sets === i + 1 ? i : i + 1;
-    setData({ ...data, exercises: ex.map((x) => (x.id === e.id ? { ...x, done_sets: next } : x)) });
+    const exercises = ex.map((x) => (x.id === e.id ? { ...x, done_sets: next } : x));
+    const workouts = data.workouts.map((w) => (w.id === e.session_id ? { ...w, done: exercises.filter((x) => x.session_id === w.id).every((x) => x.done_sets >= x.sets) ? 1 : 0 } : w));
+    setData({ ...data, exercises, workouts });
+    if (e.session_id && workouts.find((w) => w.id === e.session_id)?.done && !data.workouts.find((w) => w.id === e.session_id)?.done) notify("Training geschafft 💪");
     api(`/exercises/${e.id}`, { method: "PATCH", body: { doneSets: next } }).catch((err) => (notify(err.message), reload()));
+  };
+  const saveEdit = async (e: Exercise) => {
+    if (!edit) return;
+    await run(() => api(`/exercises/${e.id}`, { method: "PATCH", body: { reps: Number(edit.reps), weightKg: Number((edit.kg || "0").replace(",", ".")) } }));
+    setEdit(null);
   };
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
     await run(() => api("/exercises", { body: { date, name: f.name, sets: Number(f.sets), reps: Number(f.reps), weightKg: Number((f.kg || "0").replace(",", ".")) } }));
     setF({ ...f, name: "" });
   };
+  const loose = ex.filter((e) => !data.workouts.some((w) => w.id === e.session_id));
+  const startable = (templates.data?.templates ?? []).filter((t) => t.exercises.length && !data.workouts.some((w) => w.template_id === t.id));
+
+  const exerciseCard = (e: Exercise, fromPlan: boolean) => (
+    <div key={e.id} className="card" style={{ padding: 14, gap: 8 }}>
+      <div className="row">
+        <div className="grow">
+          <div style={{ fontWeight: 600, fontSize: 15 }}>{e.name}</div>
+          <button className="linkbtn small muted" onClick={() => setEdit({ id: e.id, reps: String(e.reps), kg: e.weight_kg ? String(e.weight_kg).replace(".", ",") : "" })}>
+            {e.sets} Sätze · {e.reps} Wdh.{e.weight_kg ? ` · ${e.weight_kg.toLocaleString("de-DE")} kg` : ""} ✎
+          </button>
+        </div>
+        <button className="btn ghost small" style={{ color: "var(--accent)" }} onClick={() => run(() => api(`/exercises/${e.id}`, { method: "PATCH", body: { sets: e.sets + 1 } }))}>+ Satz</button>
+        <button className="btn danger small" aria-label="Übung löschen" onClick={() => run(() => api(`/exercises/${e.id}`, { method: "DELETE" }))}>×</button>
+      </div>
+      {edit?.id === e.id && (
+        <div className="tpl-ex">
+          <div className="grid3" style={{ alignItems: "end" }}>
+            <label className="field">Wdh.<input className="input" inputMode="numeric" value={edit.reps} onChange={(x) => setEdit({ ...edit, reps: x.target.value })} /></label>
+            <label className="field">kg<input className="input" inputMode="decimal" value={edit.kg} placeholder="0" onChange={(x) => setEdit({ ...edit, kg: x.target.value })} /></label>
+            <button className="btn small" onClick={() => saveEdit(e)}>Speichern</button>
+          </div>
+          {fromPlan && <div className="small muted">Wird auch im Plan gespeichert, fürs nächste Training.</div>}
+        </div>
+      )}
+      <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+        {Array.from({ length: e.sets }, (_, i) => (
+          <button key={i} className={"set" + (i < e.done_sets ? " done" : "")} onClick={() => toggleSet(e, i)}>
+            {e.reps} × {kgLabel(e.weight_kg)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
   return (
     <>
       <div className="row">
         <label className="field grow">Tag<input className="input" type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} /></label>
       </div>
+      {startable.length > 0 && (
+        <div className="card hl">
+          <div style={{ fontWeight: 600, fontSize: 14 }}>Plan starten</div>
+          <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+            {startable.map((t) => <button key={t.id} className="pill" onClick={() => startTemplate(t, date, { ...nav, go: () => reload() }, notify)}>▶ {t.name}</button>)}
+          </div>
+        </div>
+      )}
       <div className="card grid3" style={{ display: "grid" }}>
         <div><div className="label">Sätze erledigt</div><div className="value">{done} / {total}</div></div>
         <div><div className="label">Volumen</div><div className="value">{volume.toLocaleString("de-DE")} kg</div></div>
         <div><div className="label">Übungen</div><div className="value">{ex.length}</div></div>
       </div>
-      {ex.length > 0 && <div className="small muted">Satz antippen, wenn er geschafft ist.</div>}
-      {ex.map((e) => (
-        <div key={e.id} className="card" style={{ padding: 14, gap: 8 }}>
-          <div className="row">
-            <div className="grow">
-              <div style={{ fontWeight: 600, fontSize: 15 }}>{e.name}</div>
-              <div className="small muted">{e.sets} Sätze · {e.reps} Wdh.{e.weight_kg ? ` · ${e.weight_kg} kg` : ""}</div>
-            </div>
-            <button className="btn ghost small" style={{ color: "var(--accent)" }} onClick={() => run(() => api(`/exercises/${e.id}`, { method: "PATCH", body: { sets: e.sets + 1 } }))}>+ Satz</button>
-            <button className="btn danger small" aria-label="Übung löschen" onClick={() => run(() => api(`/exercises/${e.id}`, { method: "DELETE" }))}>×</button>
+      {ex.length > 0 && <div className="small muted">Satz antippen, wenn er geschafft ist. Gewicht oder Wiederholungen änderst du mit ✎.</div>}
+      {data.workouts.map((w) => (
+        <div key={w.id} style={{ display: "contents" }}>
+          <div className="between section">
+            <span className="title">{w.title}</span>
+            <span className="small" style={{ color: w.done ? "var(--green)" : "var(--muted)" }}>{w.done ? "geschafft" : "läuft"}</span>
           </div>
-          <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-            {Array.from({ length: e.sets }, (_, i) => (
-              <button key={i} className={"set" + (i < e.done_sets ? " done" : "")} onClick={() => toggleSet(e, i)}>
-                {e.reps} × {e.weight_kg ? `${e.weight_kg} kg` : "KG"}
-              </button>
-            ))}
-          </div>
+          {ex.filter((e) => e.session_id === w.id).map((e) => exerciseCard(e, w.template_id != null))}
         </div>
       ))}
+      {data.workouts.length > 0 && loose.length > 0 && <div className="section">Weitere Übungen</div>}
+      {loose.map((e) => exerciseCard(e, false))}
+      {loose.length > 0 && (
+        <button className="btn ghost small" onClick={() => nav.editDraft({
+          name: "", kind: "strength", note: "",
+          exercises: loose.map((e) => ({ name: e.name, sets: String(e.sets), reps: String(e.reps), kg: e.weight_kg ? String(e.weight_kg).replace(".", ",") : "" })),
+        })}>
+          Diese Übungen als festen Plan speichern
+        </button>
+      )}
       <form className="card hl" onSubmit={add}>
         <div style={{ fontWeight: 600, fontSize: 14 }}>Übung hinzufügen</div>
         <label className="field">Übung
