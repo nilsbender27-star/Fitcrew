@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { TabProps } from "../App";
 import { api } from "../api";
-import { currentSubscription, disablePush, enablePush, isIos, isStandalone, pushSupported } from "../pwa";
+import { currentSubscription, disablePush, enablePush, isIos, isNativeApp, isStandalone, pushSupported } from "../pwa";
 
 function Notifications({ notify }: { notify: (msg: string) => void }) {
   const [on, setOn] = useState<boolean | null>(null);
@@ -9,7 +9,8 @@ function Notifications({ notify }: { notify: (msg: string) => void }) {
   useEffect(() => {
     currentSubscription().then((s) => setOn(!!s && Notification.permission === "granted"), () => setOn(false));
   }, []);
-  const needsInstall = isIos() && !isStandalone();
+  const native = isNativeApp();
+  const needsInstall = !native && isIos() && !isStandalone();
   const toggle = async () => {
     setBusy(true);
     try {
@@ -48,7 +49,9 @@ function Notifications({ notify }: { notify: (msg: string) => void }) {
         )}
       </div>
       <div className="small muted" style={{ lineHeight: 1.45 }}>
-        {needsInstall
+        {native
+          ? "Die iPhone-App kann ohne bezahltes Apple-Konto keine Mitteilungen schicken. Wer Mitteilungen will, legt zusätzlich die Web-Version aus Safari auf den Home-Bildschirm (Teilen → Zum Home-Bildschirm) und schaltet sie dort ein."
+          : needsInstall
           ? "Auf dem iPhone gehen Mitteilungen nur, wenn FitCrew auf dem Home-Bildschirm liegt: in Safari Teilen → Zum Home-Bildschirm, dann von dort öffnen."
           : !pushSupported()
             ? "Dieser Browser kann keine Mitteilungen."

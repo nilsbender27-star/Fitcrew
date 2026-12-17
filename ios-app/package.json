@@ -1,0 +1,16 @@
+{
+  "name": "fitcrew-ios",
+  "private": true,
+  "version": "1.0.0",
+  "description": "iPhone-Hülle für FitCrew (Capacitor), lädt die Live-App",
+  "scripts": {
+    "sync": "cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.0"
+  }
+}

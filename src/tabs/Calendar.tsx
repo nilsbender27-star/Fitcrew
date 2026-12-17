@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { TabProps } from "../App";
 import { api } from "../api";
+import { isNativeApp } from "../pwa";
 import { Loading, TYPE_LABEL, todayIso, useLoad } from "../util";
 import { addDays, weekStart } from "../../shared/logic";
 
@@ -248,9 +249,18 @@ function downloadIcs(i: Item) {
     `DESCRIPTION:${esc([i.note, people.length > 1 ? `Mit ${people.join(", ")}` : null, location.origin + "/#cal"].filter(Boolean).join("\n"))}`,
     "END:VEVENT", "END:VCALENDAR", "",
   ].join("\r\n");
+  const name = `fitcrew-${i.date}.ics`;
+  // In der iPhone-App (WKWebView) gehen Downloads nicht, dort übers Teilen-Menü in den Kalender.
+  if (isNativeApp()) {
+    const file = new File([ics], name, { type: "text/calendar" });
+    if (navigator.canShare?.({ files: [file] })) {
+      navigator.share({ files: [file], title: i.title }).catch(() => {});
+      return;
+    }
+  }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([ics], { type: "text/calendar" }));
-  a.download = `fitcrew-${i.date}.ics`;
+  a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }

@@ -1,0 +1,80 @@
+# Baut die iPhone-App (ios-app/) als unsignierte .ipa zum Aufspielen per AltStore, SideStore oder Sideloadly.
+# Signiert wird erst auf dem eigenen Gerät mit der eigenen, kostenlosen Apple-ID, deshalb braucht es hier kein Apple-Konto.
+# Kostet nichts: GitHub Free enthält Actions-Minuten, ein Lauf braucht ein paar macOS-Minuten.
+name: iPhone-App (.ipa)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "claude/**"]
+    paths:
+      - "ios-app/**"
+      - ".github/workflows/ios-ipa.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios-app
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Capacitor installieren und iOS-Projekt synchronisieren
+        run: |
+          npm ci
+          npx cap sync ios
+
+      - name: Xcode-Version
+        run: xcodebuild -version
+
+      - name: App bauen (ohne Signatur)
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            MARKETING_VERSION="1.0.${{ github.run_number }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Als .ipa verpacken
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry FitCrew.ipa Payload
+          ls -lh FitCrew.ipa
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: FitCrew-ipa
+          path: ios-app/FitCrew.ipa
+          retention-days: 30
+
+      # Auf main kommt die .ipa zusätzlich als Release "iphone-app", damit es immer einen festen Download-Link gibt.
+      - name: Release "iphone-app" aktualisieren
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view iphone-app >/dev/null 2>&1 || \
+            gh release create iphone-app --title "FitCrew iPhone-App" --notes "Unsignierte .ipa zum Aufspielen per AltStore, SideStore oder Sideloadly. Anleitung: ios-app/ANLEITUNG.md" --prerelease
+          gh release upload iphone-app FitCrew.ipa --clobber
