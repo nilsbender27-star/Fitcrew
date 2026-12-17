@@ -8,6 +8,8 @@ export type Env = {
   DEV_USER_EMAIL?: string;
   VAPID_PUBLIC_KEY: string;
   VAPID_PRIVATE_KEY: string;
+  /** Adresse der App, z. B. https://fitcrew.example.workers.dev. Für Mitteilungen aus dem Cron. */
+  APP_ORIGIN: string;
 };
 
 export type User = {

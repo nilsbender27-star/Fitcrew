@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { TabProps } from "../App";
 import { Bar, Loading, useLoad } from "../util";
 import { fmtDuration } from "../../shared/logic";
+import { FriendChallenges, MoreStats } from "./FriendChallenges";
+import { YearReviewButton } from "./YearReview";
 
 type Data = {
   challenges: { id: string; title: string; sub: string; unit: string; rows: { id: number; name: string; value: number; me: boolean }[] }[];
@@ -10,7 +12,7 @@ type Data = {
   best: { label: string; seconds: number }[];
 };
 
-export default function Challenges(_: TabProps) {
+export default function Challenges({ notify }: TabProps) {
   const { data, error } = useLoad<Data>("/challenges");
   const [pick, setPick] = useState("km");
   if (!data) return <Loading error={error} />;
@@ -41,6 +43,8 @@ export default function Challenges(_: TabProps) {
           </div>
         ))}
       </div>
+      <div className="section">Eure Challenges</div>
+      <FriendChallenges notify={notify} />
       <div className="section">Deine Serien</div>
       <div className="grid3">
         {data.streaks.map((s) => (
@@ -76,6 +80,8 @@ export default function Challenges(_: TabProps) {
           </div>
         ))}
       </div>
+      <MoreStats />
+      <YearReviewButton />
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLoad } from "./util";
+import Home from "./tabs/Home";
 import Feed from "./tabs/Feed";
 import Challenges from "./tabs/Challenges";
 import Plan from "./tabs/Plan";
@@ -12,6 +13,7 @@ import { isIos, isStandalone } from "./pwa";
 export type Me = { id: number; email: string; name: string; inviteCode: string; garmin: { connected: boolean; lastSync: string | null; lastError: string | null } };
 
 const TABS = [
+  ["home", "Heute", "Heute"],
   ["feed", "Feed", "Crew-Feed"],
   ["chall", "Duelle", "Challenges"],
   ["plan", "Plan", "Training"],
@@ -23,8 +25,8 @@ const TABS = [
 type Tab = (typeof TABS)[number][0];
 
 export default function App() {
-  const initial = (location.hash.slice(1) as Tab) || "feed";
-  const [tab, setTab] = useState<Tab>(TABS.some((t) => t[0] === initial) ? initial : "feed");
+  const initial = (location.hash.slice(1) as Tab) || "home";
+  const [tab, setTab] = useState<Tab>(TABS.some((t) => t[0] === initial) ? initial : "home");
   const [toast, setToast] = useState<string | null>(null);
   const me = useLoad<Me>("/me");
   const [offline, setOffline] = useState(!navigator.onLine);
@@ -88,6 +90,7 @@ export default function App() {
             </div>
           </div>
         )}
+        {tab === "home" && <Home {...props} />}
         {tab === "feed" && <Feed {...props} />}
         {tab === "chall" && <Challenges {...props} />}
         {tab === "plan" && <Plan {...props} />}
@@ -98,7 +101,8 @@ export default function App() {
       </main>
       <nav className="nav">
         <div className="nav-inner">
-          {TABS.map(([id, label]) => (
+          {/* Das Profil erreichst du über den Kreis oben rechts */}
+          {TABS.filter(([id]) => id !== "profile").map(([id, label]) => (
             <button key={id} className={tab === id ? "on" : ""} onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined}>
               <span className="pip" />
               {label}

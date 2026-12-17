@@ -9,13 +9,15 @@ export default defineConfig(({ mode }) => ({
       notFoundHandling: "single-page-application",
       runWorkerFirst: ["/api/*"],
     },
-    // Garmin-Sync jede Stunde zur Minute 7
-    triggers: [triggers.scheduled({ schedule: "7 * * * *" })],
+    // Garmin-Sync, Rekorde und Challenges jede Stunde zur Minute 7, Trainings-Erinnerungen alle 15 Minuten
+    triggers: [triggers.scheduled({ schedule: "7 * * * *" }), triggers.scheduled({ schedule: "*/15 * * * *" })],
     env: {
       // Team-Domain von Cloudflare Access, z. B. "deinteam.cloudflareaccess.com"
       ACCESS_TEAM_DOMAIN: bindings.text(mode === "development" ? "" : "fitcrew-nils.cloudflareaccess.com"),
       // "Application Audience (AUD) Tag" der Access-App
       ACCESS_AUD: bindings.text(mode === "development" ? "" : "2c42e9919de05aa22734d71d5b8f245ac1e2795f09e723286af25520b18e01d3"),
+      // Adresse der App, für Mitteilungen aus dem Cron (Erinnerungen, Rekorde)
+      APP_ORIGIN: bindings.text(mode === "development" ? "http://localhost:5173" : "https://fitcrew.nilsbender27.workers.dev"),
       GARMIN_API_BASE: bindings.text(process.env.GARMIN_MOCK ?? "https://personal.connectapi.garmin.com"),
       // 32 Byte als Base64 (openssl rand -base64 32), verschlüsselt die Garmin-Schlüssel
       ENCRYPTION_KEY: bindings.secret(),

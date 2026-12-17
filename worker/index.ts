@@ -9,8 +9,12 @@ import { encrypt } from "./crypto";
 import type { AppEnv, Env, User } from "./env";
 import { GarminError, backfillUser, exchangeKey, syncAll, syncUser } from "./garmin";
 import { isPushEndpoint, notifyUser, pushEnabled, type PushMessage } from "./push";
+import { hourly, registerFeatures, sendReminders } from "./features";
+import { pausedBy } from "../shared/library";
+import { dayHint } from "../shared/features";
 
 const app = new Hono<AppEnv>().basePath("/api");
+export const REMINDER_CRON = "*/15 * * * *";
 app.use("*", requireUser);
 
 app.onError((err, c) => {
@@ -411,6 +415,7 @@ app.post("/activities", async (c) => {
       route,
     )
     .first<{ id: number }>();
+  features.recordsLater(c);
   return c.json({ id: res!.id });
 });
 
@@ -477,7 +482,7 @@ app.get("/health", async (c) => {
     const to = addDays(from, 6);
     return { from, km: Math.round(acts.filter((a) => a.start_time.slice(0, 10) >= from && a.start_time.slice(0, 10) <= to).reduce((s, a) => s + (a.distance_m ?? 0), 0) / 100) / 10 };
   });
-  return c.json({ latest, recovery: recovery(latest, hrvHist), nights: metrics.slice(-7), weeks });
+  return c.json({ latest, recovery: recovery(latest, hrvHist, metrics.slice(-15, -1).map((m) => m.resting_hr ?? 0)), nights: metrics.slice(-7), weeks });
 });
 
 // ---------- Profil eines Freundes ----------
@@ -507,7 +512,7 @@ app.get("/users/:id", async (c) => {
     const m = await metricsFor(db, id, 15);
     const latest = m.length ? m[m.length - 1] : null;
     out.health = {
-      recovery: see.garmin ? recovery(latest, m.slice(0, -1).map((x) => x.hrv_avg ?? 0)) : null,
+      recovery: see.garmin ? recovery(latest, m.slice(0, -1).map((x) => x.hrv_avg ?? 0), m.slice(0, -1).map((x) => x.resting_hr ?? 0)) : null,
       latest: latest && {
         date: latest.date,
         ...(see.garmin ? { steps: latest.steps, resting_hr: latest.resting_hr, body_battery_high: latest.body_battery_high, hrv_avg: latest.hrv_avg } : {}),
@@ -564,8 +569,18 @@ app.get("/plan", async (c) => {
   }
   const metrics = await metricsFor(db, me, 15);
   const coach = coachSuggestion(today(), metrics, sessions, metrics.slice(0, -1).map((m) => m.hrv_avg ?? 0));
-  return c.json({ weekStart: ws, sessions, plans: planOut, coach });
+  // Erholungs-Hinweis für heute aus Schlaf, Ruhepuls, HRV, Body Battery und Stress
+  const latest = metrics.at(-1)?.date === today() ? metrics.at(-1)! : null;
+  const rec = recovery(latest, metrics.slice(0, -1).map((m) => m.hrv_avg ?? 0), metrics.slice(0, -1).map((m) => m.resting_hr ?? 0));
+  const hint = latest ? { ...dayHint(rec, sessions.filter((s) => s.date === today())), score: rec.score } : null;
+  return c.json({ weekStart: ws, sessions, plans: planOut, coach, hint });
 });
+
+function sessionTime(v: unknown): string | null {
+  if (v == null || v === "") return null;
+  if (typeof v !== "string" || !TIME_RE.test(v)) throw new HttpError(400, "Uhrzeit ist ungültig");
+  return v;
+}
 
 app.post("/sessions", async (c) => {
   const b = await body(c);
@@ -576,8 +591,9 @@ app.post("/sessions", async (c) => {
     const ok = await c.env.DB.prepare("SELECT 1 FROM plans WHERE id = ?1 AND (owner_id = ?2 OR id IN (SELECT plan_id FROM plan_members WHERE user_id = ?2))").bind(planId, me).first();
     if (!ok) throw new HttpError(404, "Plan nicht gefunden");
   }
-  const r = await c.env.DB.prepare("INSERT INTO sessions (user_id, plan_id, date, kind, title, detail) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
-    .bind(me, planId, date(b.date), str(b.kind, "Art", 20), str(b.title, "Titel", 120), str(b.detail, "Details", 300, false))
+  const r = await c.env.DB.prepare("INSERT INTO sessions (user_id, plan_id, date, kind, title, detail, time, duration_min) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
+    .bind(me, planId, date(b.date), str(b.kind, "Art", 20), str(b.title, "Titel", 120), str(b.detail, "Details", 300, false),
+      sessionTime(b.time), b.durationMin == null || b.durationMin === "" ? null : Math.round(numIn(b.durationMin, "Dauer", 5, 600)))
     .first<{ id: number }>();
   return c.json({ id: r!.id });
 });
@@ -591,6 +607,9 @@ app.patch("/sessions/:id", async (c) => {
   if ("detail" in b) (sets.push("detail = ?"), vals.push(str(b.detail, "Details", 300, false)));
   if ("date" in b) (sets.push("date = ?"), vals.push(date(b.date)));
   if ("kind" in b) (sets.push("kind = ?"), vals.push(str(b.kind, "Art", 20)));
+  if ("time" in b) (sets.push("time = ?"), vals.push(sessionTime(b.time)));
+  if ("durationMin" in b) (sets.push("duration_min = ?"), vals.push(b.durationMin == null || b.durationMin === "" ? null : Math.round(numIn(b.durationMin, "Dauer", 5, 600))));
+  if ("note" in b) (sets.push("note = ?"), vals.push(str(b.note, "Notiz", 2000, false)));
   if (!sets.length) throw new HttpError(400, "Nichts zu ändern");
   const r = await c.env.DB.prepare(`UPDATE sessions SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`).bind(...vals, Number(c.req.param("id")), c.get("user").id).run();
   if (!r.meta.changes) throw new HttpError(404, "Einheit nicht gefunden");
@@ -723,10 +742,20 @@ app.post("/templates/:id/start", async (c) => {
     .first<{ id: number; name: string; kind: string; note: string | null }>();
   if (!t) throw new HttpError(404, "Plan nicht gefunden");
   // Schon an diesem Tag gestartet: dieselbe Einheit weiterführen statt doppelt anlegen
-  const existing = await db.prepare("SELECT id FROM sessions WHERE user_id = ? AND template_id = ? AND date = ?").bind(me, id, d).first<{ id: number }>();
-  if (existing) return c.json({ sessionId: existing.id, date: d, kind: t.kind, existing: true });
-  const { results: ex } = await db.prepare("SELECT name, sets, reps, weight_kg FROM template_exercises WHERE template_id = ? ORDER BY position").bind(id)
+  const existing = await db.prepare("SELECT id, (SELECT COUNT(*) FROM exercises WHERE session_id = sessions.id) AS n FROM sessions WHERE user_id = ? AND template_id = ? AND date = ?").bind(me, id, d)
+    .first<{ id: number; n: number }>();
+  const { results: allEx } = await db.prepare("SELECT name, sets, reps, weight_kg FROM template_exercises WHERE template_id = ? ORDER BY position").bind(id)
     .all<{ name: string; sets: number; reps: number; weight_kg: number }>();
+  // Übungen, die wegen einer Verletzung pausieren, kommen nicht in den Kraft-Log
+  const { results: inj } = await db.prepare("SELECT area, exercises FROM injuries WHERE user_id = ? AND end_date IS NULL").bind(me).all<{ area: string; exercises: string }>();
+  const injuries = inj.map((i) => ({ area: i.area, exercises: JSON.parse(i.exercises) as string[] }));
+  const ex = allEx.filter((e) => !pausedBy(e.name, injuries));
+  const skipped = allEx.filter((e) => pausedBy(e.name, injuries)).map((e) => e.name);
+  // Schon eingeplant (z. B. vom Plan-Generator), aber noch ohne Übungen: jetzt befüllen
+  if (existing && existing.n === 0 && ex.length) {
+    await db.batch(ex.map((e) => db.prepare("INSERT INTO exercises (user_id, session_id, date, name, sets, reps, weight_kg) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(me, existing.id, d, e.name, e.sets, e.reps, e.weight_kg)));
+  }
+  if (existing) return c.json({ sessionId: existing.id, date: d, kind: t.kind, existing: existing.n > 0, skipped });
   const detail = ex.length ? `${ex.length} Übung${ex.length === 1 ? "" : "en"}` + (t.note ? ` · ${t.note}` : "") : t.note;
   const s = await db.prepare("INSERT INTO sessions (user_id, date, kind, title, detail, template_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
     .bind(me, d, t.kind, t.name, detail?.slice(0, 300) ?? null, id).first<{ id: number }>();
@@ -737,7 +766,7 @@ app.post("/templates/:id/start", async (c) => {
         .bind(me, s!.id, d, e.name, e.sets, e.reps, e.weight_kg),
     ),
   ]);
-  return c.json({ sessionId: s!.id, date: d, kind: t.kind, existing: false });
+  return c.json({ sessionId: s!.id, date: d, kind: t.kind, existing: false, skipped });
 });
 
 // ---------- Gemeinsamer Kalender ----------
@@ -811,7 +840,12 @@ function meetupOut(m: MeetupRow, me: number, friends: number[], parts: PartRow[]
   };
 }
 
-type SessionCal = { id: number; user_id: number; date: string; kind: string; title: string; detail: string | null; done: number };
+type SessionCal = { id: number; user_id: number; date: string; kind: string; title: string; detail: string | null; done: number; time: string | null; duration_min: number | null };
+
+const sessionEnd = (t: string, min: number) => {
+  const e = Math.min(toMin(t) + min, 23 * 60 + 59);
+  return `${String(Math.floor(e / 60)).padStart(2, "0")}:${String(e % 60).padStart(2, "0")}`;
+};
 
 /** Kalender von mir und meinen Freunden: Termine und (wo der Plan geteilt ist) Trainingseinheiten. */
 app.get("/calendar", async (c) => {
@@ -833,7 +867,7 @@ app.get("/calendar", async (c) => {
   const parts = await participantsOf(db, rows.map((m) => m.id));
   const planOwners = await visibleOwners(db, me, "plan");
   const { results: sessions } = await db
-    .prepare(`SELECT id, user_id, date, kind, title, detail, done FROM sessions WHERE user_id IN (${inList(planOwners)}) AND date >= ? AND date <= ? AND kind != 'rest' ORDER BY date, id`)
+    .prepare(`SELECT id, user_id, date, kind, title, detail, done, time, duration_min FROM sessions WHERE user_id IN (${inList(planOwners)}) AND date >= ? AND date <= ? AND kind != 'rest' ORDER BY date, id`)
     .bind(...planOwners, from, to)
     .all<SessionCal>();
   const names = await usersById(db, [...new Set([...owners, ...rows.map((m) => m.creator_id), ...parts.map((p) => p.user_id)])]);
@@ -846,8 +880,8 @@ app.get("/calendar", async (c) => {
       ...events,
       ...sessions.map((s) => ({
         type: "session" as const, id: s.id, ownerId: s.user_id, owner: names.get(s.user_id)?.name ?? "?", date: s.date,
-        start: null,
-        end: null,
+        start: s.time,
+        end: s.time ? sessionEnd(s.time, s.duration_min ?? 60) : null,
         title: s.title, kind: s.kind, note: s.detail, done: !!s.done, mine: s.user_id === me, busy: false,
       })),
     ],
@@ -868,6 +902,8 @@ app.post("/meetups", async (c) => {
     .bind(me, d, start, end, kind, str(b.title, "Titel", 120), str(b.place, "Ort", 120, false), str(b.note, "Notiz", 300, false), visibility)
     .first<{ id: number }>();
   if (invite.length) await db.batch(invite.map((id) => db.prepare("INSERT INTO meetup_participants (meetup_id, user_id, status) VALUES (?, ?, 'invited')").bind(m!.id, id)));
+  const when = new Date(d + "T12:00:00").toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "numeric" }) + (start ? `, ${start} Uhr` : "");
+  for (const id of invite) push(c, id, { title: `${c.get("user").name} lädt dich ein`, body: `${String(b.title).slice(0, 80)} am ${when}`, url: "/#cal", tag: `m-${m!.id}` });
   return c.json({ id: m!.id });
 });
 
@@ -989,6 +1025,7 @@ app.patch("/exercises/:id", async (c) => {
     follow.push(db.prepare("UPDATE template_exercises SET weight_kg = ?, reps = ? WHERE template_id = (SELECT id FROM templates WHERE id = ? AND user_id = ?) AND name = ?")
       .bind(ex.weight_kg, ex.reps, ex.template_id, me, ex.name));
   if (follow.length) await db.batch(follow);
+  if ("doneSets" in b || "weightKg" in b) features.recordsLater(c);
   return c.json({ ok: true });
 });
 
@@ -1043,9 +1080,17 @@ app.get("/challenges", async (c) => {
   });
 });
 
+// Tagesplaner, Rekorde, Challenges mit Freunden, Körperwerte, Jahresrückblick, Plan-Generator, Export, ...
+const features = registerFeatures(app, { HttpError, body, str, date, numIn, friendIds, visibleOwners, usersById, push, today });
+
 export default {
   fetch: app.fetch,
-  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(syncAll(env));
+  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    // Alle 15 Minuten: Trainings-Erinnerungen. Stündlich: Garmin-Sync, danach Rekorde und Challenges.
+    if (event.cron === REMINDER_CRON) {
+      ctx.waitUntil(sendReminders(env, env.APP_ORIGIN).catch((e) => console.error("Erinnerungen", e)));
+      return;
+    }
+    ctx.waitUntil(syncAll(env).then(() => hourly(env, env.APP_ORIGIN, today())));
   },
 } satisfies ExportedHandler<Env>;
