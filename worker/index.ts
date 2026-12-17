@@ -7,14 +7,17 @@ import {
 import { requireUser } from "./auth";
 import { encrypt } from "./crypto";
 import type { AppEnv, Env, User } from "./env";
-import { GarminError, exchangeKey, syncAll, syncUser } from "./garmin";
+import { GarminError, backfillUser, exchangeKey, syncAll, syncUser } from "./garmin";
 
 const app = new Hono<AppEnv>().basePath("/api");
 app.use("*", requireUser);
 
 app.onError((err, c) => {
   if (err instanceof HttpError) return c.json({ error: err.message }, err.status as 400);
-  if (err instanceof GarminError) return c.json({ error: err.message }, 502);
+  if (err instanceof GarminError) {
+    console.error("Garmin:", err.message, err.status ?? "");
+    return c.json({ error: err.message }, 502);
+  }
   console.error(err);
   return c.json({ error: "Serverfehler" }, 500);
 });
@@ -145,6 +148,17 @@ app.post("/me/garmin/sync", async (c) => {
   const u = c.get("user");
   if (!u.garmin_key_enc) throw new HttpError(400, "Garmin ist nicht verbunden");
   return c.json(await syncUser(c.env, u, 3));
+});
+
+app.post("/me/garmin/backfill", async (c) => {
+  const u = c.get("user");
+  if (!u.garmin_key_enc) throw new HttpError(400, "Garmin ist nicht verbunden");
+  const b = await body(c);
+  const kind = b.kind === "days" ? "days" : "activities";
+  const cursor = typeof b.cursor === "number" || typeof b.cursor === "string" ? b.cursor : null;
+  const r = await backfillUser(c.env, u, kind, cursor);
+  if (r.next === null) await c.env.DB.prepare("UPDATE users SET garmin_last_sync = datetime('now'), garmin_last_error = NULL WHERE id = ?").bind(u.id).run();
+  return c.json(r);
 });
 
 // ---------- Freunde ----------
@@ -564,6 +578,83 @@ app.delete("/plans/:id", async (c) => {
   const me = c.get("user").id;
   const r = await c.env.DB.prepare("DELETE FROM plans WHERE id = ? AND owner_id = ?").bind(id, me).run();
   if (!r.meta.changes) await c.env.DB.prepare("DELETE FROM plan_members WHERE plan_id = ? AND user_id = ?").bind(id, me).run();
+  return c.json({ ok: true });
+});
+
+// ---------- Gemeinsamer Kalender ----------
+
+const MEETUP_KINDS = ["run", "strength", "ride", "swim", "mobility", "walk", "hike", "other"];
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+type MeetupRow = { id: number; creator_id: number; date: string; time: string | null; kind: string; title: string; place: string | null; note: string | null };
+
+/** Termine von mir und meinen Freunden ab heute (bzw. ab `from`). */
+app.get("/meetups", async (c) => {
+  const me = c.get("user").id;
+  const db = c.env.DB;
+  const from = c.req.query("from") && DATE_RE.test(c.req.query("from")!) ? c.req.query("from")! : today();
+  const owners = [me, ...(await friendIds(db, me))];
+  const { results } = await db
+    .prepare(`SELECT * FROM meetups WHERE creator_id IN (${inList(owners)}) AND date >= ? ORDER BY date, COALESCE(time, '99:99'), id LIMIT 100`)
+    .bind(...owners, from)
+    .all<MeetupRow>();
+  const ids = results.map((m) => m.id);
+  const parts = ids.length
+    ? (await db.prepare(`SELECT meetup_id, user_id FROM meetup_participants WHERE meetup_id IN (${inList(ids)})`).bind(...ids).all<{ meetup_id: number; user_id: number }>()).results
+    : [];
+  const users = await usersById(db, [...new Set([...results.map((m) => m.creator_id), ...parts.map((p) => p.user_id)])]);
+  return c.json({
+    meetups: results.map((m) => {
+      const people = [m.creator_id, ...parts.filter((p) => p.meetup_id === m.id && p.user_id !== m.creator_id).map((p) => p.user_id)];
+      return {
+        ...m,
+        mine: m.creator_id === me,
+        creator: users.get(m.creator_id)?.name ?? "?",
+        joined: people.includes(me),
+        // Teilnehmer, die ich nicht kenne (Freunde des Erstellers), zeige ich nur als Anzahl
+        participants: people.filter((id) => id === me || owners.includes(id)).map((id) => ({ id, name: users.get(id)?.name ?? "?" })),
+        others: people.filter((id) => id !== me && !owners.includes(id)).length,
+      };
+    }),
+  });
+});
+
+app.post("/meetups", async (c) => {
+  const b = await body(c);
+  const me = c.get("user").id;
+  const d = date(b.date);
+  if (d < today()) throw new HttpError(400, "Der Termin liegt in der Vergangenheit");
+  const time = b.time ? String(b.time) : null;
+  if (time && !TIME_RE.test(time)) throw new HttpError(400, "Uhrzeit ist ungültig");
+  const kind = MEETUP_KINDS.includes(String(b.kind)) ? String(b.kind) : "other";
+  const m = await c.env.DB.prepare("INSERT INTO meetups (creator_id, date, time, kind, title, place, note) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id")
+    .bind(me, d, time, kind, str(b.title, "Titel", 120), str(b.place, "Ort", 120, false), str(b.note, "Notiz", 300, false))
+    .first<{ id: number }>();
+  return c.json({ id: m!.id });
+});
+
+async function visibleMeetup(db: D1Database, me: number, id: number): Promise<MeetupRow> {
+  const m = await db.prepare("SELECT * FROM meetups WHERE id = ?").bind(id).first<MeetupRow>();
+  if (!m || (m.creator_id !== me && !(await friendIds(db, me)).includes(m.creator_id))) throw new HttpError(404, "Termin nicht gefunden");
+  return m;
+}
+
+app.post("/meetups/:id/join", async (c) => {
+  const me = c.get("user").id;
+  const m = await visibleMeetup(c.env.DB, me, Number(c.req.param("id")));
+  if (m.creator_id !== me) await c.env.DB.prepare("INSERT OR IGNORE INTO meetup_participants (meetup_id, user_id) VALUES (?, ?)").bind(m.id, me).run();
+  return c.json({ ok: true });
+});
+
+app.delete("/meetups/:id/join", async (c) => {
+  const me = c.get("user").id;
+  await c.env.DB.prepare("DELETE FROM meetup_participants WHERE meetup_id = ? AND user_id = ?").bind(Number(c.req.param("id")), me).run();
+  return c.json({ ok: true });
+});
+
+app.delete("/meetups/:id", async (c) => {
+  const r = await c.env.DB.prepare("DELETE FROM meetups WHERE id = ? AND creator_id = ?").bind(Number(c.req.param("id")), c.get("user").id).run();
+  if (!r.meta.changes) throw new HttpError(404, "Nur wer den Termin angelegt hat, kann ihn löschen");
   return c.json({ ok: true });
 });
 
