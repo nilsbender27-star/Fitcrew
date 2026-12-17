@@ -74,7 +74,7 @@ export function FriendChallenges({ notify }: { notify: (m: string) => void }) {
               c.rows.map((r, i) => (
                 <div key={r.id} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                   <div className="between" style={{ fontSize: 14 }}>
-                    <span style={{ fontWeight: 600 }}>{i === 0 && r.value > 0 ? "🏆 " : `${i + 1}. `}{r.name}{r.me ? " (du)" : ""}</span>
+                    <span style={{ fontWeight: 600 }}>{i === 0 && r.value > (c.rows[1]?.value ?? 0) ? "🏆 " : `${i + 1}. `}{r.name}{r.me ? " (du)" : ""}</span>
                     <span>{r.value.toLocaleString("de-DE")} {c.unit}</span>
                   </div>
                   <Bar pct={(r.value / top) * 100} me={r.me} />

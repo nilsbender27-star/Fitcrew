@@ -72,7 +72,8 @@ export async function checkRecords(env: Env, userId: number, today: string, orig
     const prev = old.get(r.key);
     old.delete(r.key);
     if (beats(r, prev ?? undefined)) {
-      const isFresh = r.date >= addDays(today, -2) ? 1 : 0;
+      // Gefeiert wird eine echte Verbesserung. Das erste Mal einer Übung ist noch kein Rekord.
+      const isFresh = prev && r.date >= addDays(today, -2) ? 1 : 0;
       stmts.push(db.prepare(
         `INSERT INTO personal_records (user_id, key, label, value, previous, date, activity_id, fresh) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (user_id, key) DO UPDATE SET label = excluded.label, value = excluded.value, previous = excluded.previous, date = excluded.date,
@@ -362,7 +363,7 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
     // Frische Rekorde der Crew (Aktivitäts-Rekorde nur bei geteilten Aktivitäten, Kraft nur bei geteiltem Kraft-Log)
     const [actOwners, strengthOwners] = await Promise.all([visibleOwners(db, me, "activities"), visibleOwners(db, me, "strength")]);
     const ids = [...new Set([...actOwners, ...strengthOwners])];
-    const { results: crew } = await db.prepare(`SELECT user_id, key, label, value, previous, date FROM personal_records WHERE fresh = 1 AND date >= ? AND user_id IN (${inList(ids)}) ORDER BY date DESC LIMIT 30`)
+    const { results: crew } = await db.prepare(`SELECT user_id, key, label, value, previous, date, fresh FROM personal_records WHERE fresh = 1 AND date >= ? AND user_id IN (${inList(ids)}) ORDER BY date DESC LIMIT 30`)
       .bind(addDays(today(), -7), ...ids).all<StoredPR & { user_id: number }>();
     const names = await usersById(db, ids);
     const fmt = (r: StoredPR) => ({ key: r.key, label: r.label, value: fmtRecord(r.key, r.value), previous: r.previous != null ? fmtRecord(r.key, r.previous) : null, date: r.date, fresh: !!r.fresh });
