@@ -101,3 +101,8 @@ textarea.input { padding: 10px 12px; min-height: 70px; }
 .cal-day.sel .dots i { outline: 1px solid var(--bg); }
 .pill .dot, .dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; margin-right: 6px; vertical-align: 1px; }
 .pill.on-soft { border-color: #4a5263; background: var(--inset); }
+
+/* Feste Trainingspläne */
+.tpl-list { display: flex; flex-direction: column; gap: 6px; background: var(--inset); border-radius: 10px; padding: 10px 12px; }
+.tpl-ex { display: flex; flex-direction: column; gap: 8px; background: var(--inset); border-radius: 12px; padding: 10px; }
+.linkbtn { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
