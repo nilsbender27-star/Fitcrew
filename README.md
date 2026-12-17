@@ -21,6 +21,7 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 | Garmin-Sync | Cron Trigger, stündlich zur Minute 7 (`worker/garmin.ts`) |
 | Login | Cloudflare Access vor der ganzen App (`worker/auth.ts`) |
 | Rechenlogik | Erholung, Coach, Serien, Abzeichen, Duelle (`shared/logic.ts`) |
+| iPhone-App | Capacitor-Hülle um die Web-App, Verteilung über TestFlight (`ios/`, [Anleitung](docs/IPHONE.md)) |
 
 Dateien (.fit, .gpx) werden im Browser gelesen. Der Worker muss also nichts parsen und bleibt im Free-Plan unter der Grenze von 10 ms CPU pro Aufruf.
 
@@ -65,7 +66,7 @@ Du brauchst einen kostenlosen Cloudflare-Account.
    - Unter **Access → Applications** eine *Self-hosted*-App für die Adresse aus Schritt 4 anlegen.
    - Als Regel *Allow* mit den E-Mail-Adressen von dir und deinen Freunden. Zum Anmelden reicht dann ein Einmal-Code per E-Mail.
    - Aus der App den **Application Audience (AUD) Tag** kopieren. In `cloudflare.config.ts` trägst du ihn bei `ACCESS_AUD` ein und bei `ACCESS_TEAM_DOMAIN` deine Team-Domain (`<team>.cloudflareaccess.com`). Danach `npm run deploy` wiederholen.
-7. Auf dem Handy die Adresse öffnen und über „Zum Home-Bildschirm“ wie eine App ablegen.
+7. Auf dem Handy die Adresse öffnen und über „Zum Home-Bildschirm“ wie eine App ablegen. Oder als echte iPhone-App über TestFlight: siehe [docs/IPHONE.md](docs/IPHONE.md).
 
 Ohne `ACCESS_AUD` lässt der Worker in Produktion niemanden rein.
 

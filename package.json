@@ -9,9 +9,14 @@
     "deploy": "npm run build && cf deploy",
     "db:migrate:local": "cf d1 migrations apply 11111111-2222-4333-8444-555555555555 --local",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ios:sync": "cap sync ios",
+    "ios:open": "cap open ios"
   },
   "dependencies": {
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/splash-screen": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2",
     "@garmin/fitsdk": "^21.223.0",
     "hono": "^5.0.3",
     "jose": "^6.3.1",
@@ -19,6 +24,8 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
     "@cloudflare/vite-plugin": "^2.0.0",
     "@cloudflare/workers-types": "^5.20261214.1",
     "@types/react": "^19.3.4",
