@@ -13,7 +13,7 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 - **Kraft-Log:** Pausen-Timer nach jedem Satz, Eintragen per Sprache, geschafftes Training im Feed teilen
 - **Plan:** Plan-Generator aus Ziel und Trainingstagen, Uhrzeit und Dauer pro Einheit, Notizen und Fotos, Freunde zum gemeinsamen Training einladen
 - **Mitteilungen:** Erinnerung vor Einheiten, morgens Tagesüberblick, sonntags um 19 Uhr Wochenbericht mit Vorschau, Einladungen, Rekorde, Challenge-Ergebnisse
-- **Profil:** Ziele, Darstellung (dunkel, hell, wie Gerät, Akzentfarbe), Apple-Health-Import aus dem Export der Health-App, CSV-Export
+- **Profil:** Ziele, Darstellung (dunkel, hell, wie Gerät, Akzentfarbe), Strava verbinden, Apple Health per Kurzbefehl oder Export-Datei, CSV-Export
 - **Feed:** Aktivitäten der Crew mit Streckenbild, Reaktionen (Kudos, Stark, Respekt), Kommentaren und einem Wochenrückblick
 - **Duelle:** Kilometer pro Woche, Höhenmeter pro Monat, Schlaf-Challenge, dazu Serien, Abzeichen und geschätzte Bestzeiten
 - **Kalender:** gemeinsamer Monatskalender für dich und deine Freunde. Termine mit Uhrzeit oder ganztägig, Freunde einladen, zusagen oder absagen, in den Handy-Kalender übernehmen. Pro Termin legst du fest, wer ihn sieht: Freunde sehen alles und können mitmachen, Freunde sehen nur „belegt“, oder nur du und Eingeladene. Trainingseinheiten aus dem Plan erscheinen dort auch, wenn du deinen Plan mit dem Freund teilst.
@@ -31,7 +31,8 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 | Push-Mitteilungen | Web Push mit VAPID, ohne Bibliothek (`worker/push.ts`) |
 | API und Sync | Cloudflare Worker mit Hono (`worker/`) |
 | Datenbank | Cloudflare D1 (`migrations/`) |
-| Garmin-Sync | Cron Trigger, stündlich zur Minute 7 (`worker/garmin.ts`), danach Rekorde und Challenges |
+| Garmin- und Strava-Sync | Cron Trigger, stündlich zur Minute 7 (`worker/garmin.ts`, `worker/strava.ts`), danach Rekorde und Challenges |
+| Apple Health per Kurzbefehl | `POST /api/hook/health/<geheimer Link>` (`worker/healthHook.ts`) |
 | Erinnerungen | Cron Trigger alle 15 Minuten (`worker/features.ts`) |
 | Neue Features | `worker/features.ts`, `shared/features.ts`, `shared/library.ts` |
 | Login | Cloudflare Access vor der ganzen App (`worker/auth.ts`) |
@@ -49,7 +50,30 @@ Bitte beachten:
 - Garmin beschreibt die Personal API als Zugang zu den eigenen Daten, nicht für Apps mit vielen Nutzern. Hier holt jeder seine eigenen Daten mit seinem eigenen Schlüssel und gibt sie selbst für Freunde frei. Ob das für Garmin in Ordnung ist, entscheidest du selbst.
 - Workouts auf die Uhr schicken geht mit der Personal API nicht.
 
-**Strava** ist absichtlich nicht als Quelle eingebaut: Nach Stravas API-Regeln darf eine fremde App die Daten einer Person nur ihr selbst zeigen, nicht ihren Freunden.
+## Strava
+
+Jeder verbindet sein Strava-Konto unter Profil → Datenquellen. Aktivitäten kommen stündlich, dazu auf Knopfdruck die letzten 2 Jahre (`worker/strava.ts`).
+
+Nach Stravas API-Vereinbarung (Stand Juni 2026) darf eine fremde App die Strava-Daten einer Person **nur ihr selbst zeigen**. Strava-Aktivitäten werden deshalb mit `owner_only = 1` gespeichert und erscheinen nie bei Freunden: nicht im Feed, nicht in Ranglisten, Challenges, Rekorden der Crew oder im Freundesprofil. Gibt es dieselbe Einheit auch von Garmin, aus einem Upload oder aus Apple Health (Start höchstens 3 Minuten auseinander), wird die Strava-Kopie verworfen und die andere Quelle gilt.
+
+Einrichten:
+
+1. Auf [strava.com/settings/api](https://www.strava.com/settings/api) eine API-App anlegen. Website: die Adresse der App. **Authorization Callback Domain:** nur der Hostname, z. B. `fitcrew.nilsbender27.workers.dev`.
+2. Client ID und Client Secret als Secrets setzen: `npx cf workers secrets update STRAVA_CLIENT_ID --worker fitcrew --text "<ID>"` und genauso `STRAVA_CLIENT_SECRET`.
+3. Neue API-Apps laufen bei Strava im „Single Player Mode“: Verbinden kann sich nur das Konto, das die API-App angelegt hat. Damit Freunde ihr Strava verbinden können, muss die API-App über Stravas Formular für das Developer Program geprüft werden. Die erlaubte Zahl steht in den API-Einstellungen bei Strava.
+
+Beim Trennen widerruft FitCrew den Zugriff bei Strava und löscht die Strava-Aktivitäten.
+
+## Apple Health
+
+Eine Web-App darf HealthKit nicht lesen, das geht nur mit einer nativen iPhone-App. Es gibt zwei Wege ohne App Store:
+
+- **Kurzbefehl (automatisch, täglich):** Unter Profil → „Apple Health automatisch“ einen geheimen Link erzeugen. Ein iOS-Kurzbefehl liest Schritte, Ruhepuls, Gewicht, Körperfett und auf Wunsch Schlaf aus Health und schickt sie per „Inhalte von URL abrufen“ als JSON an diesen Link (`worker/healthHook.ts`). Die Anleitung steht in der App. Grenzen: Trainings der Apple Watch kommen so nicht mit (dafür Strava oder den Export), und bei gesperrtem iPhone gibt iOS keine Health-Daten heraus, eine Automation zur festen Uhrzeit kann dann leer ausgehen.
+- **Export-Datei (einmalig oder ab und zu):** alle Daten inklusive Trainings, siehe Profil → „Apple Health: Export einlesen“.
+
+Ist Garmin verbunden, füllen beide Wege nur Lücken.
+
+Der Kurzbefehl kann sich nicht bei Cloudflare Access anmelden. Für `/api/hook` braucht es deshalb eine zweite Access-App mit der Regel **Bypass**: Zero Trust → Access → Applications → *Self-hosted*, Domain wie die App, Pfad `api/hook`, Regel *Bypass* für *Everyone*. Der Worker prüft dort selbst den geheimen Link (gespeichert ist nur sein SHA-256-Hash). Ein neuer Link macht den alten sofort ungültig.
 
 ## Lokal starten
 

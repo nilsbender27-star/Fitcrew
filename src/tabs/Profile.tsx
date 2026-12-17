@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { TabProps } from "../App";
 import { api } from "../api";
 import { AppleHealth, Appearance, Export, Goals, Reminders } from "./ProfileExtras";
+import { HealthShortcutCard, StravaCard } from "./Sources";
 import { currentSubscription, disablePush, enablePush, isIos, isStandalone, pushSupported } from "../pwa";
 
 function Notifications({ notify }: { notify: (msg: string) => void }) {
@@ -172,12 +173,8 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
           .fit oder .gpx von jeder Uhr oder App hochladen, im Feed über „Aktivität hochladen“. Das ist der Weg für Freunde ohne Garmin.
         </div>
       </div>
-      <div className="card">
-        <div className="between"><div style={{ fontWeight: 600 }}>Strava</div><div className="small muted">noch nicht eingebaut</div></div>
-        <div className="small muted" style={{ lineHeight: 1.45 }}>
-          Strava erlaubt fremden Apps nur, deine Daten dir selbst zu zeigen, nicht deinen Freunden. Deshalb ist Strava hier bewusst nicht die Quelle für den Feed.
-        </div>
-      </div>
+      <StravaCard me={me} notify={notify} reloadMe={reloadMe} />
+      <HealthShortcutCard me={me} notify={notify} reloadMe={reloadMe} />
       <AppleHealth notify={notify} />
       <Export />
     </>

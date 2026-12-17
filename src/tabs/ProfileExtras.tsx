@@ -128,9 +128,9 @@ export function AppleHealth({ notify }: { notify: Notify }) {
   };
   return (
     <div className="card">
-      <div style={{ fontWeight: 600 }}>Apple Health</div>
+      <div style={{ fontWeight: 600 }}>Apple Health: Export einlesen</div>
       <div className="small muted" style={{ lineHeight: 1.45 }}>
-        Eine Web-App kann Apple Health nicht direkt lesen. So geht es trotzdem: In der Health-App oben auf dein Profilbild, dann „Alle Gesundheitsdaten exportieren“ und die Datei sichern.
+        Für ältere Daten und Trainings der Apple Watch, einmalig oder ab und zu: In der Health-App oben auf dein Profilbild, dann „Alle Gesundheitsdaten exportieren“ und die Datei sichern.
         Danach hier export.zip wählen. Übernommen werden Trainings, Schritte, Ruhepuls, Schlafdauer, Gewicht und Körperfett. Garmin-Werte haben Vorrang, Doppeltes wird übersprungen.
       </div>
       <label className="field">Zeitraum

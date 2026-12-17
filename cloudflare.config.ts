@@ -24,6 +24,9 @@ export default defineConfig(({ mode }) => ({
       // Schlüsselpaar für Push-Mitteilungen, erzeugen mit "npm run push:keys"
       VAPID_PUBLIC_KEY: bindings.secret(),
       VAPID_PRIVATE_KEY: bindings.secret(),
+      // Strava-API-App von strava.com/settings/api (optional). Ohne beide Werte bleibt Strava aus.
+      STRAVA_CLIENT_ID: bindings.secret(),
+      STRAVA_CLIENT_SECRET: bindings.secret(),
       // Nur bei "npm run dev": Login ohne Cloudflare Access als diese Person
       // (andere Personen per Header X-Dev-User). In Produktion immer leer.
       DEV_USER_EMAIL: bindings.text(mode === "development" ? "dev@example.com" : ""),

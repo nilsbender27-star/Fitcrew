@@ -195,7 +195,8 @@ async function scoreChallenges(db: D1Database, chs: ChRow[], members: MemRow[]) 
   const to = chs.reduce((a, c) => (c.end_date > a ? c.end_date : a), chs[0].end_date);
   const ids = [...new Set([...chs.map((c) => c.creator_id), ...members.filter((m) => m.status === "joined").map((m) => m.user_id)])];
   const [{ results: acts }, { results: steps }, { results: done }] = await Promise.all([
-    db.prepare(`SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id IN (${inList(ids)}) AND start_time >= ? AND start_time < ?`)
+    // Ergebnisse sehen alle Teilnehmer, deshalb ohne Strava-Daten (owner_only)
+    db.prepare(`SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id IN (${inList(ids)}) AND start_time >= ? AND start_time < ? AND owner_only = 0`)
       .bind(...ids, from, addDays(to, 1)).all<ActivityLite>(),
     db.prepare(`SELECT user_id, date, steps FROM daily_metrics WHERE user_id IN (${inList(ids)}) AND date >= ? AND date <= ?`).bind(...ids, from, to).all<{ user_id: number; date: string; steps: number | null }>(),
     db.prepare(`SELECT user_id, date, kind FROM sessions WHERE user_id IN (${inList(ids)}) AND done = 1 AND date >= ? AND date <= ?`).bind(...ids, from, to).all<{ user_id: number; date: string; kind: string }>(),
@@ -363,8 +364,9 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
     // Frische Rekorde der Crew (Aktivitäts-Rekorde nur bei geteilten Aktivitäten, Kraft nur bei geteiltem Kraft-Log)
     const [actOwners, strengthOwners] = await Promise.all([visibleOwners(db, me, "activities"), visibleOwners(db, me, "strength")]);
     const ids = [...new Set([...actOwners, ...strengthOwners])];
-    const { results: crew } = await db.prepare(`SELECT user_id, key, label, value, previous, date, fresh FROM personal_records WHERE fresh = 1 AND date >= ? AND user_id IN (${inList(ids)}) ORDER BY date DESC LIMIT 30`)
-      .bind(addDays(today(), -7), ...ids).all<StoredPR & { user_id: number }>();
+    const { results: crew } = await db.prepare(`SELECT user_id, key, label, value, previous, date, fresh FROM personal_records WHERE fresh = 1 AND date >= ? AND user_id IN (${inList(ids)})
+      AND (user_id = ? OR activity_id IS NULL OR activity_id NOT IN (SELECT id FROM activities WHERE owner_only = 1)) ORDER BY date DESC LIMIT 30`)
+      .bind(addDays(today(), -7), ...ids, me).all<StoredPR & { user_id: number }>();
     const names = await usersById(db, ids);
     const fmt = (r: StoredPR) => ({ key: r.key, label: r.label, value: fmtRecord(r.key, r.value), previous: r.previous != null ? fmtRecord(r.key, r.previous) : null, date: r.date, fresh: !!r.fresh });
     return c.json({
@@ -530,7 +532,7 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
     const moving = activeDays(myActs, myMetrics);
     // Rangliste dieser Woche: Einheiten und Trainingszeit
     const owners = await visibleOwners(db, me, "activities");
-    const { results: weekActs } = await db.prepare(`SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id IN (${inList(owners)}) AND start_time >= ?`)
+    const { results: weekActs } = await db.prepare(`SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id IN (${inList(owners)}) AND start_time >= ? AND owner_only = 0`)
       .bind(...owners, ws).all<ActivityLite>();
     const { results: weekDone } = await db.prepare(`SELECT user_id, date, kind FROM sessions WHERE user_id IN (${inList(owners)}) AND done = 1 AND date >= ? AND date <= ?`)
       .bind(...owners, ws, addDays(ws, 6)).all<{ user_id: number; date: string; kind: string }>();

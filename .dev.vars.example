@@ -4,3 +4,7 @@ ENCRYPTION_KEY=
 # Optional, für Push-Mitteilungen: Ausgabe von npm run push:keys
 VAPID_PUBLIC_KEY=
 VAPID_PRIVATE_KEY=
+
+# Optional, für Strava: Client ID und Client Secret von strava.com/settings/api
+STRAVA_CLIENT_ID=
+STRAVA_CLIENT_SECRET=
