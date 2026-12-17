@@ -17,6 +17,8 @@ export type DailyMetrics = {
   rem_s?: number | null;
   awake_s?: number | null;
   respiration?: number | null;
+  sleep_start?: string | null;   // ISO, UTC
+  sleep_end?: string | null;
 };
 
 export type ActivityLite = {
@@ -73,7 +75,7 @@ export function monthStart(date: string): string {
 
 // ---------- Erholungs-Check ----------
 
-export const RECOVERY_WEIGHTS = { sleep: 0.35, hrv: 0.25, bodyBattery: 0.25, stress: 0.15 } as const;
+export const RECOVERY_WEIGHTS = { sleep: 0.3, hrv: 0.2, restingHr: 0.15, bodyBattery: 0.2, stress: 0.15 } as const;
 
 const clamp = (v: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
 
@@ -95,16 +97,32 @@ export function hrvSubscore(m: DailyMetrics, recentHrv: number[]): number | null
   return clamp(85 - ((lo - m.hrv_avg) / lo) * 250);
 }
 
+/**
+ * Ruhepuls relativ zum eigenen Schnitt der letzten Tage als 0–100.
+ * Liegt er 5 Schläge oder mehr darüber, ist das ein klares Zeichen für Müdigkeit oder einen Infekt.
+ */
+export function restingHrSubscore(m: DailyMetrics, recentRhr: number[]): number | null {
+  if (m.resting_hr == null) return null;
+  const vals = recentRhr.filter((v) => v > 0);
+  if (vals.length < 3) return null; // ohne Verlauf kein Vergleich
+  const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+  const diff = m.resting_hr - mean;
+  if (diff <= 0) return 92;
+  return clamp(Math.round(92 - diff * 10));
+}
+
 export type RecoveryFactor = { key: keyof typeof RECOVERY_WEIGHTS; label: string; value: number; weight: number };
 export type Recovery = { score: number | null; label: string; advice: string; factors: RecoveryFactor[] };
 
-export function recovery(m: DailyMetrics | null, recentHrv: number[] = []): Recovery {
+export function recovery(m: DailyMetrics | null, recentHrv: number[] = [], recentRhr: number[] = []): Recovery {
   if (!m) return { score: null, label: "keine Daten", advice: "Verbinde Garmin, dann gibt es hier jeden Morgen deinen Erholungs-Check.", factors: [] };
   const parts: RecoveryFactor[] = [];
   const sleep = m.sleep_score ?? (m.sleep_s != null ? clamp((m.sleep_s / (8 * 3600)) * 90) : null);
   if (sleep != null) parts.push({ key: "sleep", label: "Schlaf", value: Math.round(sleep), weight: RECOVERY_WEIGHTS.sleep });
   const hrv = hrvSubscore(m, recentHrv);
   if (hrv != null) parts.push({ key: "hrv", label: "HRV", value: Math.round(hrv), weight: RECOVERY_WEIGHTS.hrv });
+  const rhr = restingHrSubscore(m, recentRhr);
+  if (rhr != null) parts.push({ key: "restingHr", label: "Ruhepuls", value: rhr, weight: RECOVERY_WEIGHTS.restingHr });
   if (m.body_battery_high != null) parts.push({ key: "bodyBattery", label: "Body Battery", value: clamp(m.body_battery_high), weight: RECOVERY_WEIGHTS.bodyBattery });
   if (m.stress_avg != null) parts.push({ key: "stress", label: "Wenig Stress", value: clamp(100 - m.stress_avg), weight: RECOVERY_WEIGHTS.stress });
   if (parts.length === 0) return { score: null, label: "keine Daten", advice: "Für heute fehlen noch Werte von der Uhr.", factors: [] };

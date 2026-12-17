@@ -3,6 +3,7 @@ import type { TabProps } from "../App";
 import { api } from "../api";
 import { Loading, TYPE_LABEL, todayIso, useLoad } from "../util";
 import { addDays, weekStart } from "../../shared/logic";
+import DayPlanner from "./DayPlanner";
 
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const fromMin = (m: number) => `${String(Math.floor(Math.min(m, 1439) / 60)).padStart(2, "0")}:${String(Math.min(m, 1439) % 60).padStart(2, "0")}`;
@@ -39,7 +40,21 @@ async function attempt(fn: () => Promise<unknown>, notify: Notify, after?: () =>
   }
 }
 
-export default function Calendar({ notify }: TabProps) {
+export default function Calendar(props: TabProps) {
+  const [view, setView] = useState<"day" | "month">(() => (sessionStorage.getItem("fitcrew-cal-view") === "month" ? "month" : "day"));
+  const pick = (v: "day" | "month") => (setView(v), sessionStorage.setItem("fitcrew-cal-view", v));
+  return (
+    <>
+      <div className="seg">
+        <button className={view === "day" ? "on" : ""} onClick={() => pick("day")}>Mein Tag</button>
+        <button className={view === "month" ? "on" : ""} onClick={() => pick("month")}>Monat</button>
+      </div>
+      {view === "day" ? <DayPlanner notify={props.notify} /> : <CalendarMonth {...props} />}
+    </>
+  );
+}
+
+function CalendarMonth({ notify }: TabProps) {
   const [day, setDay] = useState(todayIso());
   const [month, setMonth] = useState(day.slice(0, 8) + "01");
   const gridStart = weekStart(month);

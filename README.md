@@ -4,6 +4,16 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 
 **Was drin ist**
 
+- **Heute:** Startseite mit Erholungs-Hinweis, Training des Tages, Schritten, Serie, nächstem Termin, Zielen, Wochenvorschau und neuen Rekorden der Crew
+- **Tagesplaner und Zeit-Optimierer (Kalender → Mein Tag):** Zeitachse mit Terminen und Einheiten, freie Fenster, Vorschläge für Einheiten ohne Uhrzeit (Lieblingszeit, Puffer um Termine, harte Einheiten nicht spät vor dem Schlafen, Schlafrhythmus aus Garmin), Wochen-Tipp und Laufwetter (Open-Meteo)
+- **Erholungs-Hinweis:** Schlaf, Ruhepuls (neu, im Vergleich zum eigenen Schnitt), HRV, Body Battery und Stress ergeben „harter Tag“, „lieber locker“ oder „Pause“
+- **Rekorde:** werden automatisch erkannt (längster Lauf, geschätzte Bestzeiten, Höhenmeter, schwerstes Gewicht pro Übung) und mit einer Mitteilung gefeiert
+- **Challenges mit Freunden:** gegeneinander oder mit gemeinsamem Ziel, nach Schritten, Einheiten, Kilometern, Höhenmetern oder Trainingszeit. Dazu Wochen-Serien, Wochen-Rangliste und Meilenstein-Abzeichen
+- **Fortschritt:** Diagramm pro Übung (Gewicht, geschätztes 1RM, Volumen), 1RM-Rechner, Körperwerte mit Verlauf, Übungsbibliothek, Aufwärm- und Dehnroutinen mit Timer, Verletzungs-Tagebuch (pausiert betroffene Übungen)
+- **Kraft-Log:** Pausen-Timer nach jedem Satz, Eintragen per Sprache, geschafftes Training im Feed teilen
+- **Plan:** Plan-Generator aus Ziel und Trainingstagen, Uhrzeit und Dauer pro Einheit, Notizen und Fotos, Freunde zum gemeinsamen Training einladen
+- **Mitteilungen:** Erinnerung vor Einheiten, morgens Tagesüberblick, sonntags um 19 Uhr Wochenbericht mit Vorschau, Einladungen, Rekorde, Challenge-Ergebnisse
+- **Profil:** Ziele, Darstellung (dunkel, hell, wie Gerät, Akzentfarbe), Apple-Health-Import aus dem Export der Health-App, CSV-Export
 - **Feed:** Aktivitäten der Crew mit Streckenbild, Reaktionen (Kudos, Stark, Respekt), Kommentaren und einem Wochenrückblick
 - **Duelle:** Kilometer pro Woche, Höhenmeter pro Monat, Schlaf-Challenge, dazu Serien, Abzeichen und geschätzte Bestzeiten
 - **Kalender:** gemeinsamer Monatskalender für dich und deine Freunde. Termine mit Uhrzeit oder ganztägig, Freunde einladen, zusagen oder absagen, in den Handy-Kalender übernehmen. Pro Termin legst du fest, wer ihn sieht: Freunde sehen alles und können mitmachen, Freunde sehen nur „belegt“, oder nur du und Eingeladene. Trainingseinheiten aus dem Plan erscheinen dort auch, wenn du deinen Plan mit dem Freund teilst.
@@ -21,7 +31,9 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 | Push-Mitteilungen | Web Push mit VAPID, ohne Bibliothek (`worker/push.ts`) |
 | API und Sync | Cloudflare Worker mit Hono (`worker/`) |
 | Datenbank | Cloudflare D1 (`migrations/`) |
-| Garmin-Sync | Cron Trigger, stündlich zur Minute 7 (`worker/garmin.ts`) |
+| Garmin-Sync | Cron Trigger, stündlich zur Minute 7 (`worker/garmin.ts`), danach Rekorde und Challenges |
+| Erinnerungen | Cron Trigger alle 15 Minuten (`worker/features.ts`) |
+| Neue Features | `worker/features.ts`, `shared/features.ts`, `shared/library.ts` |
 | Login | Cloudflare Access vor der ganzen App (`worker/auth.ts`) |
 | Rechenlogik | Erholung, Coach, Serien, Abzeichen, Duelle (`shared/logic.ts`) |
 

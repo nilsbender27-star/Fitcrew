@@ -3,10 +3,14 @@ import type { TabProps } from "../App";
 import { api } from "../api";
 import { Bar, Loading, TYPE_LABEL, todayIso, useLoad } from "../util";
 import { addDays } from "../../shared/logic";
+import { pausedBy } from "../../shared/library";
+import { HintCard, type DayData } from "./DayPlanner";
+import Progress, { LibSheet } from "./Progress";
+import { GeneratorSheet, RestTimer, SessionSheet, VoiceButton, parseSpoken, restDefault, useInjuries } from "./PlanExtras";
 
-type Session = { id: number; date: string; kind: string; title: string; detail: string | null; done: number; plan_id: number | null; coach_note: string | null; template_id: number | null };
+type Session = { id: number; date: string; kind: string; title: string; detail: string | null; done: number; plan_id: number | null; coach_note: string | null; template_id: number | null; time: string | null; duration_min: number | null; note: string | null };
 type PlanT = { id: number; title: string; goal: string | null; goal_date: string | null; mine: boolean; members: { id: number; name: string; done: number; total: number }[] };
-type PlanData = { weekStart: string; sessions: Session[]; plans: PlanT[]; coach: { message: string } | null };
+type PlanData = { weekStart: string; sessions: Session[]; plans: PlanT[]; coach: { message: string } | null; hint: DayData["hint"] };
 type Exercise = { id: number; session_id: number | null; name: string; sets: number; reps: number; weight_kg: number; done_sets: number };
 type Workout = { id: number; title: string; done: number; template_id: number | null };
 
@@ -16,8 +20,8 @@ const KINDS = ["run", "strength", "ride", "swim", "mobility", "rest"];
 type TplExercise = { name: string; sets: number; reps: number; weightKg: number };
 type Template = { id: number; name: string; kind: string; note: string | null; last_used: string | null; exercises: TplExercise[] };
 type Draft = { id?: number; name: string; kind: string; note: string; exercises: { name: string; sets: string; reps: string; kg: string }[] };
-type Seg = "plan" | "templates" | "strength";
-type Nav = { go: (seg: Seg, logDate?: string) => void; editDraft: (d: Draft) => void };
+type Seg = "plan" | "templates" | "strength" | "progress";
+type Nav = { go: (seg: Seg, logDate?: string) => void; editDraft: (d: Draft) => void; progress: (exercise: string) => void };
 
 const TPL_KINDS = ["strength", "run", "ride", "swim", "mobility"];
 const kgLabel = (kg: number) => (kg ? `${kg.toLocaleString("de-DE")} kg` : "KG");
@@ -26,9 +30,11 @@ export default function Plan(props: TabProps) {
   const [seg, setSeg] = useState<Seg>("plan");
   const [logDate, setLogDate] = useState(todayIso());
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [exercise, setExercise] = useState<string | null>(null);
   const nav: Nav = {
     go: (next, d) => (d && setLogDate(d), setSeg(next), window.scrollTo(0, 0)),
     editDraft: (d) => (setDraft(d), setSeg("templates"), window.scrollTo(0, 0)),
+    progress: (name) => (setExercise(name), setSeg("progress"), window.scrollTo(0, 0)),
   };
   return (
     <>
@@ -36,10 +42,12 @@ export default function Plan(props: TabProps) {
         <button className={seg === "plan" ? "on" : ""} onClick={() => setSeg("plan")}>Woche</button>
         <button className={seg === "templates" ? "on" : ""} onClick={() => setSeg("templates")}>Meine Pläne</button>
         <button className={seg === "strength" ? "on" : ""} onClick={() => setSeg("strength")}>Kraft-Log</button>
+        <button className={seg === "progress" ? "on" : ""} onClick={() => (setExercise(null), setSeg("progress"))}>Fortschritt</button>
       </div>
       {seg === "plan" && <Week {...props} nav={nav} />}
       {seg === "templates" && <Templates {...props} nav={nav} draft={draft} setDraft={setDraft} />}
       {seg === "strength" && <Strength {...props} nav={nav} date={logDate} setDate={setLogDate} />}
+      {seg === "progress" && <Progress key={exercise ?? ""} notify={props.notify} initialExercise={exercise} />}
     </>
   );
 }
@@ -47,9 +55,10 @@ export default function Plan(props: TabProps) {
 /** Startet einen gespeicherten Plan an einem Tag. Kraftpläne öffnen danach den Kraft-Log. */
 async function startTemplate(t: Template, date: string, nav: Nav, notify: (m: string) => void) {
   try {
-    const r = await api<{ existing: boolean }>(`/templates/${t.id}/start`, { body: { date } });
+    const r = await api<{ existing: boolean; skipped?: string[] }>(`/templates/${t.id}/start`, { body: { date } });
     if (t.exercises.length) {
-      notify(r.existing ? `${t.name} läuft schon, weiter geht's` : `${t.name} gestartet`);
+      const skip = r.skipped?.length ? `. Pausiert wegen Verletzung: ${r.skipped.join(", ")}` : "";
+      notify((r.existing ? `${t.name} läuft schon, weiter geht's` : `${t.name} gestartet`) + skip);
       nav.go("strength", date);
     } else {
       notify(r.existing ? "Ist schon im Plan" : `${t.name} steht im Plan`);
@@ -63,6 +72,7 @@ async function startTemplate(t: Template, date: string, nav: Nav, notify: (m: st
 function Templates({ notify, nav, draft, setDraft }: TabProps & { nav: Nav; draft: Draft | null; setDraft: (d: Draft | null) => void }) {
   const { data, error, reload } = useLoad<{ templates: Template[] }>("/templates");
   const [busy, setBusy] = useState<number | null>(null);
+  const [gen, setGen] = useState(false);
   if (draft) return <TemplateEditor draft={draft} notify={notify} onDone={() => (setDraft(null), reload())} />;
   if (!data) return <Loading error={error} />;
   const t = todayIso();
@@ -103,6 +113,8 @@ function Templates({ notify, nav, draft, setDraft }: TabProps & { nav: Nav; draf
         </div>
       ))}
       <button className="btn ghost" onClick={() => setDraft(blank)}>+ Neuer Trainingsplan</button>
+      <button className="btn" onClick={() => setGen(true)}>✨ Plan erstellen lassen</button>
+      {gen && <GeneratorSheet notify={notify} onClose={() => setGen(false)} onDone={() => (reload(), nav.go("plan"))} />}
     </>
   );
 }
@@ -194,6 +206,7 @@ function Week({ notify, me, nav }: TabProps & { nav: Nav }) {
   const { data, error, reload } = useLoad<PlanData>(`/plan?week=${week}`);
   const [editing, setEditing] = useState(false);
   const [newPlan, setNewPlan] = useState(false);
+  const [open, setOpen] = useState<Session | null>(null);
   const run = async (fn: () => Promise<unknown>, msg?: string) => {
     try {
       await fn();
@@ -208,6 +221,8 @@ function Week({ notify, me, nav }: TabProps & { nav: Nav }) {
   const label = new Date(data.weekStart + "T12:00:00").toLocaleDateString("de-DE", { day: "numeric", month: "short" });
   return (
     <>
+      {week <= t && addDays(data.weekStart, 6) >= t && <HintCard hint={data.hint} />}
+      {open && <SessionSheet s={open} notify={notify} onClose={() => setOpen(null)} onChanged={reload} />}
       {data.plans.map((p) => (
         <div key={p.id} className="card">
           <div className="between">
@@ -256,10 +271,10 @@ function Week({ notify, me, nav }: TabProps & { nav: Nav }) {
         return (
           <div key={s.id} className="card" style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: "12px 14px" }}>
             <div className="display" style={{ width: 30, fontWeight: 700, color: "var(--muted)" }}>{dow}</div>
-            <div className="grow">
-              <div style={{ fontWeight: 600, fontSize: 15 }}>{s.title}</div>
-              <div className="small muted">{[TYPE_LABEL[s.kind] ?? s.kind, s.detail, s.coach_note].filter(Boolean).join(" · ")}</div>
-            </div>
+            <button className="grow linkbtn" style={{ textDecoration: "none" }} onClick={() => setOpen(s)} aria-label={`${s.title}: Details, Uhrzeit, Notiz und Fotos`}>
+              <div style={{ fontWeight: 600, fontSize: 15 }}>{s.title}{s.note ? " 📝" : ""}</div>
+              <div className="small muted">{[s.time ? `${s.time} Uhr` : null, TYPE_LABEL[s.kind] ?? s.kind, s.detail, s.coach_note].filter(Boolean).join(" · ")}</div>
+            </button>
             {!editing && s.template_id != null && s.kind === "strength" && (
               <button className="btn ghost small" onClick={() => nav.go("strength", s.date)}>Öffnen</button>
             )}
@@ -291,12 +306,12 @@ function NewSession({ weekStart, plans, onDone, notify, nav }: { weekStart: stri
       notify((err as Error).message);
     }
   };
-  const [f, setF] = useState({ date: t >= weekStart && t <= addDays(weekStart, 6) ? t : weekStart, kind: "run", title: "", detail: "", plan: plans[0]?.id ? String(plans[0].id) : "" });
+  const [f, setF] = useState({ date: t >= weekStart && t <= addDays(weekStart, 6) ? t : weekStart, kind: "run", title: "", detail: "", plan: plans[0]?.id ? String(plans[0].id) : "", time: "", duration: "" });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api("/sessions", { body: { date: f.date, kind: f.kind, title: f.title.trim() || TYPE_LABEL[f.kind], detail: f.detail, planId: f.plan ? Number(f.plan) : null } });
+      await api("/sessions", { body: { date: f.date, kind: f.kind, title: f.title.trim() || TYPE_LABEL[f.kind], detail: f.detail, planId: f.plan ? Number(f.plan) : null, time: f.time || null, durationMin: f.duration ? Number(f.duration) : null } });
       setF({ ...f, title: "", detail: "" });
       onDone();
     } catch (err) {
@@ -336,6 +351,11 @@ function NewSession({ weekStart, plans, onDone, notify, nav }: { weekStart: stri
       </div>
       <label className="field">Titel<input className="input" value={f.title} onChange={set("title")} placeholder="z. B. Intervalle oder Oberkörper Push" maxLength={120} /></label>
       <label className="field">Details<input className="input" value={f.detail} onChange={set("detail")} placeholder="z. B. 6 × 800 m in 4:30 /km" maxLength={300} /></label>
+      <div className="grid2">
+        <label className="field">Uhrzeit (optional)<input className="input" type="time" value={f.time} onChange={set("time")} /></label>
+        <label className="field">Dauer in min (optional)<input className="input" inputMode="numeric" value={f.duration} onChange={set("duration")} placeholder="60" /></label>
+      </div>
+      <div className="small muted">Ohne Uhrzeit schlägt dir der Tagesplaner im Kalender eine passende Zeit vor.</div>
       {plans.length > 0 && (
         <label className="field">Gehört zu
           <select className="input" value={f.plan} onChange={set("plan")}>
@@ -397,6 +417,9 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
   const templates = useLoad<{ templates: Template[] }>("/templates");
   const [f, setF] = useState({ name: "", sets: "3", reps: "10", kg: "" });
   const [edit, setEdit] = useState<{ id: number; reps: string; kg: string } | null>(null);
+  const [restEnd, setRestEnd] = useState<number | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const injuries = useInjuries();
   const run = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
@@ -415,7 +438,11 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
     const exercises = ex.map((x) => (x.id === e.id ? { ...x, done_sets: next } : x));
     const workouts = data.workouts.map((w) => (w.id === e.session_id ? { ...w, done: exercises.filter((x) => x.session_id === w.id).every((x) => x.done_sets >= x.sets) ? 1 : 0 } : w));
     setData({ ...data, exercises, workouts });
-    if (e.session_id && workouts.find((w) => w.id === e.session_id)?.done && !data.workouts.find((w) => w.id === e.session_id)?.done) notify("Training geschafft 💪");
+    const finished = e.session_id && workouts.find((w) => w.id === e.session_id)?.done && !data.workouts.find((w) => w.id === e.session_id)?.done;
+    if (finished) notify("Training geschafft 💪");
+    // Pausen-Timer nach jedem geschafften Satz, außer nach dem letzten des Trainings
+    const allDone = exercises.every((x) => x.done_sets >= x.sets);
+    setRestEnd(next > e.done_sets && !finished && !allDone ? Date.now() + restDefault() * 1000 : null);
     api(`/exercises/${e.id}`, { method: "PATCH", body: { doneSets: next } }).catch((err) => (notify(err.message), reload()));
   };
   const saveEdit = async (e: Exercise) => {
@@ -432,10 +459,15 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
   const startable = (templates.data?.templates ?? []).filter((t) => t.exercises.length && !data.workouts.some((w) => w.template_id === t.id));
 
   const exerciseCard = (e: Exercise, fromPlan: boolean) => (
-    <div key={e.id} className="card" style={{ padding: 14, gap: 8 }}>
+    <div key={e.id} className={"card" + (pausedBy(e.name, injuries) ? " dim" : "")} style={{ padding: 14, gap: 8 }}>
       <div className="row">
         <div className="grow">
-          <div style={{ fontWeight: 600, fontSize: 15 }}>{e.name}</div>
+          <div style={{ fontWeight: 600, fontSize: 15 }}>
+            {e.name}{" "}
+            <button className="linkbtn small muted" style={{ textDecoration: "none" }} aria-label={`Anleitung zu ${e.name}`} onClick={() => setInfo(e.name)}>ⓘ</button>{" "}
+            <button className="linkbtn small muted" style={{ textDecoration: "none" }} aria-label={`Fortschritt bei ${e.name}`} onClick={() => nav.progress(e.name)}>📈</button>
+          </div>
+          {pausedBy(e.name, injuries) && <div className="small" style={{ color: "var(--orange)" }}>pausiert wegen {pausedBy(e.name, injuries)}</div>}
           <button className="linkbtn small muted" onClick={() => setEdit({ id: e.id, reps: String(e.reps), kg: e.weight_kg ? String(e.weight_kg).replace(".", ",") : "" })}>
             {e.sets} Sätze · {e.reps} Wdh.{e.weight_kg ? ` · ${e.weight_kg.toLocaleString("de-DE")} kg` : ""} ✎
           </button>
@@ -488,6 +520,11 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
             <span className="title">{w.title}</span>
             <span className="small" style={{ color: w.done ? "var(--green)" : "var(--muted)" }}>{w.done ? "geschafft" : "läuft"}</span>
           </div>
+          {!!w.done && (
+            <button className="btn ghost small" onClick={() => api(`/sessions/${w.id}/share`, { body: {} }).then(() => notify("Im Feed geteilt, deine Freunde können reagieren"), (err) => notify(err.message))}>
+              Im Feed teilen
+            </button>
+          )}
           {ex.filter((e) => e.session_id === w.id).map((e) => exerciseCard(e, w.template_id != null))}
         </div>
       ))}
@@ -502,7 +539,14 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
         </button>
       )}
       <form className="card hl" onSubmit={add}>
-        <div style={{ fontWeight: 600, fontSize: 14 }}>Übung hinzufügen</div>
+        <div className="between" style={{ alignItems: "center" }}>
+          <div style={{ fontWeight: 600, fontSize: 14 }}>Übung hinzufügen</div>
+          <VoiceButton notify={notify} onText={(text) => {
+            const p = parseSpoken(text);
+            setF({ name: p.name ?? f.name, sets: p.sets ? String(p.sets) : f.sets, reps: p.reps ? String(p.reps) : f.reps, kg: p.kg != null ? String(p.kg).replace(".", ",") : f.kg });
+            notify(`Verstanden: „${text}“`);
+          }} />
+        </div>
         <label className="field">Übung
           <input className="input" list="recent-ex" required value={f.name} maxLength={80}
             onChange={(e) => {
@@ -517,7 +561,10 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
           <label className="field">kg<input className="input" inputMode="decimal" value={f.kg} onChange={(e) => setF({ ...f, kg: e.target.value })} placeholder="0" /></label>
         </div>
         <button className="btn">Übung hinzufügen</button>
+        <div className="small muted">Mit 🎤 kannst du sagen, z. B. „Bankdrücken 80 Kilo 10 Wiederholungen 3 Sätze“.</div>
       </form>
+      <RestTimer endAt={restEnd} onChange={setRestEnd} />
+      {info && <LibSheet name={info} onClose={() => setInfo(null)} />}
     </>
   );
 }

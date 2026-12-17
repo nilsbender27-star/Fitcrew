@@ -157,7 +157,15 @@ export function mapSleep(raw: Obj | null): Partial<DailyMetrics> {
     awake_s: int(d.awakeSleepSeconds),
     sleep_score: int(d.sleepScores?.overall?.value, d.sleepScore, d.overallSleepScore),
     respiration: num(d.averageRespirationValue, d.avgSleepRespiration),
+    sleep_start: tsToIso(d.sleepStartTimestampGMT),
+    sleep_end: tsToIso(d.sleepEndTimestampGMT),
   };
+}
+
+/** Garmin-Zeitstempel (Millisekunden, UTC) als ISO-Zeit. */
+function tsToIso(v: unknown): string | null {
+  const n = typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : NaN;
+  return Number.isFinite(n) && n > 1e12 ? new Date(n).toISOString() : null;
 }
 
 export function mapHrv(raw: Obj | null): Partial<DailyMetrics> {
@@ -196,7 +204,7 @@ export function pickBodyBattery(o: Obj): Partial<DailyMetrics> {
 
 const METRIC_COLS = [
   "steps", "resting_hr", "stress_avg", "body_battery_high", "body_battery_low", "hrv_avg", "hrv_baseline_low",
-  "hrv_baseline_high", "sleep_s", "sleep_score", "deep_s", "light_s", "rem_s", "awake_s", "respiration",
+  "hrv_baseline_high", "sleep_s", "sleep_score", "deep_s", "light_s", "rem_s", "awake_s", "respiration", "sleep_start", "sleep_end",
 ] as const;
 
 const ACTIVITY_UPSERT = `INSERT INTO activities (user_id, source, external_id, type, title, device, start_time, duration_s, distance_m, elevation_gain_m, avg_hr, calories)

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { TabProps } from "../App";
 import { api } from "../api";
+import { AppleHealth, Appearance, Export, Goals, Reminders } from "./ProfileExtras";
 import { currentSubscription, disablePush, enablePush, isIos, isStandalone, pushSupported } from "../pwa";
 
 function Notifications({ notify }: { notify: (msg: string) => void }) {
@@ -52,7 +53,7 @@ function Notifications({ notify }: { notify: (msg: string) => void }) {
           ? "Auf dem iPhone gehen Mitteilungen nur, wenn FitCrew auf dem Home-Bildschirm liegt: in Safari Teilen → Zum Home-Bildschirm, dann von dort öffnen."
           : !pushSupported()
             ? "Dieser Browser kann keine Mitteilungen."
-            : "Bei Kudos und Kommentaren zu deinen Aktivitäten und bei Freundschaftsanfragen. Gilt nur für dieses Gerät."}
+            : "Bei Kudos, Kommentaren, Freundschaftsanfragen, Einladungen, neuen Rekorden und Trainings-Erinnerungen. Gilt nur für dieses Gerät."}
       </div>
       {on && <button className="btn ghost small" disabled={busy} onClick={test}>Test-Mitteilung schicken</button>}
     </div>
@@ -115,6 +116,9 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
 
       <div className="section">App</div>
       <Notifications notify={notify} />
+      <Reminders notify={notify} />
+      <Goals notify={notify} />
+      <Appearance />
 
       <div className="section">Datenquellen</div>
       <div className="card">
@@ -174,6 +178,8 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
           Strava erlaubt fremden Apps nur, deine Daten dir selbst zu zeigen, nicht deinen Freunden. Deshalb ist Strava hier bewusst nicht die Quelle für den Feed.
         </div>
       </div>
+      <AppleHealth notify={notify} />
+      <Export />
     </>
   );
 }
