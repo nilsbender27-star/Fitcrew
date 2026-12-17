@@ -6,7 +6,8 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 
 - **Feed:** Aktivitäten der Crew mit Streckenbild, Reaktionen (Kudos, Stark, Respekt), Kommentaren und einem Wochenrückblick
 - **Duelle:** Kilometer pro Woche, Höhenmeter pro Monat, Schlaf-Challenge, dazu Serien, Abzeichen und geschätzte Bestzeiten
-- **Plan:** eigene Einheiten pro Woche, ein gemeinsamer Kalender für Trainingstermine mit Freunden (beitreten, absagen, in den Handy-Kalender übernehmen), Ziele (auch gemeinsam mit Freunden), ein Coach, der nach kurzen Nächten oder niedriger HRV harte Einheiten verschiebt, und ein Kraft-Log mit Sätzen, Wiederholungen und Gewicht
+- **Kalender:** gemeinsamer Monatskalender für dich und deine Freunde. Termine mit Uhrzeit oder ganztägig, Freunde einladen, zusagen oder absagen, in den Handy-Kalender übernehmen. Pro Termin legst du fest, wer ihn sieht: Freunde sehen alles und können mitmachen, Freunde sehen nur „belegt“, oder nur du und Eingeladene. Trainingseinheiten aus dem Plan erscheinen dort auch, wenn du deinen Plan mit dem Freund teilst.
+- **Plan:** eigene Einheiten pro Woche, Ziele (auch gemeinsam mit Freunden), ein Coach, der nach kurzen Nächten oder niedriger HRV harte Einheiten verschiebt, und ein Kraft-Log mit Sätzen, Wiederholungen und Gewicht
 - **Garmin:** Erholungs-Check aus Schlaf, HRV, Body Battery und Stress, außerdem Schlafphasen, 7 Nächte Schlafdauer und Wochenkilometer
 - **Freunde:** Einladungscode, Anfragen, und pro Freund legst du fest, was er sieht (Aktivitäten, Plan, Kraft, Garmin-Werte, Schlaf). Garmin-Werte und Schlaf sind am Anfang privat.
 - **Profil:** Garmin verbinden, ältere Daten holen (Aktivitäten der letzten 2 Jahre, Schlaf und Werte der letzten 90 Tage), Upload von .fit- und .gpx-Dateien für Freunde ohne Garmin

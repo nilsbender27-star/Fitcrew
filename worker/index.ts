@@ -280,6 +280,8 @@ app.delete("/friends/:id", async (c) => {
     c.env.DB.prepare("DELETE FROM shares WHERE (owner_id = ?1 AND viewer_id = ?2) OR (owner_id = ?2 AND viewer_id = ?1)").bind(me, other),
     c.env.DB.prepare("DELETE FROM plan_members WHERE user_id = ?2 AND plan_id IN (SELECT id FROM plans WHERE owner_id = ?1)").bind(me, other),
     c.env.DB.prepare("DELETE FROM plan_members WHERE user_id = ?1 AND plan_id IN (SELECT id FROM plans WHERE owner_id = ?2)").bind(me, other),
+    c.env.DB.prepare("DELETE FROM meetup_participants WHERE user_id = ?2 AND meetup_id IN (SELECT id FROM meetups WHERE creator_id = ?1)").bind(me, other),
+    c.env.DB.prepare("DELETE FROM meetup_participants WHERE user_id = ?1 AND meetup_id IN (SELECT id FROM meetups WHERE creator_id = ?2)").bind(me, other),
   ]);
   return c.json({ ok: true });
 });
@@ -639,73 +641,193 @@ app.delete("/plans/:id", async (c) => {
 });
 
 // ---------- Gemeinsamer Kalender ----------
+// Termine liegen in der Tabelle meetups. Sichtbarkeit pro Termin:
+//   friends: Freunde sehen alles und können mitmachen
+//   busy:    Freunde sehen nur „belegt“ zur Uhrzeit
+//   private: nur ich und wen ich einlade
+// Eingeladene sehen einen Termin immer ganz.
 
-const MEETUP_KINDS = ["run", "strength", "ride", "swim", "mobility", "walk", "hike", "other"];
+const MEETUP_KINDS = ["run", "strength", "ride", "swim", "mobility", "walk", "hike", "appointment", "work", "social", "other"];
+const VISIBILITIES = ["friends", "busy", "private"] as const;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+type Visibility = (typeof VISIBILITIES)[number];
 
-type MeetupRow = { id: number; creator_id: number; date: string; time: string | null; kind: string; title: string; place: string | null; note: string | null };
+type MeetupRow = {
+  id: number; creator_id: number; date: string; time: string | null; end_time: string | null; kind: string; title: string;
+  place: string | null; note: string | null; visibility: Visibility;
+};
+type PartRow = { meetup_id: number; user_id: number; status: "invited" | "yes" | "no" };
 
-/** Termine von mir und meinen Freunden ab heute (bzw. ab `from`). */
-app.get("/meetups", async (c) => {
+function time(v: unknown, field = "Uhrzeit"): string | null {
+  if (v == null || v === "") return null;
+  if (typeof v !== "string" || !TIME_RE.test(v)) throw new HttpError(400, `${field} ist ungültig`);
+  return v;
+}
+
+/** Prüft Uhrzeiten eines Termins: Ende nur mit Start und nach dem Start. */
+function timeRange(start: string | null, end: string | null): [string | null, string | null] {
+  if (!start) return [null, null];
+  if (end && toMin(end) <= toMin(start)) throw new HttpError(400, "Das Ende muss nach dem Beginn liegen");
+  return [start, end];
+}
+
+async function participantsOf(db: D1Database, ids: number[]): Promise<PartRow[]> {
+  if (!ids.length) return [];
+  return (await db.prepare(`SELECT meetup_id, user_id, status FROM meetup_participants WHERE meetup_id IN (${inList(ids)})`).bind(...ids).all<PartRow>()).results;
+}
+
+/** Wie `me` einen Termin sieht: ganz, nur als „belegt“ oder gar nicht. */
+function access(m: MeetupRow, me: number, friends: number[], parts: PartRow[]): "full" | "busy" | null {
+  if (m.creator_id === me || parts.some((p) => p.meetup_id === m.id && p.user_id === me)) return "full";
+  if (!friends.includes(m.creator_id)) return null;
+  return m.visibility === "friends" ? "full" : m.visibility === "busy" ? "busy" : null;
+}
+
+function meetupOut(m: MeetupRow, me: number, friends: number[], parts: PartRow[], names: Map<number, { name: string }>) {
+  const how = access(m, me, friends, parts);
+  if (!how) return null;
+  const base = { type: "event" as const, id: m.id, ownerId: m.creator_id, owner: names.get(m.creator_id)?.name ?? "?", date: m.date, start: m.time, end: m.end_time, mine: m.creator_id === me };
+  if (how === "busy") return { ...base, busy: true, title: "Belegt", kind: "other" };
+  const mineParts = parts.filter((p) => p.meetup_id === m.id && p.user_id !== m.creator_id);
+  const known = (id: number) => id === me || friends.includes(id);
+  const myStatus = m.creator_id === me ? "yes" : mineParts.find((p) => p.user_id === me)?.status ?? null;
+  return {
+    ...base,
+    busy: false,
+    title: m.title,
+    kind: m.kind,
+    place: m.place,
+    note: m.note,
+    visibility: m.visibility,
+    myStatus,
+    // Wer kann mitmachen: alle Freunde bei "friends", sonst nur Eingeladene
+    canJoin: m.creator_id !== me && (m.visibility === "friends" || myStatus !== null),
+    participants: [
+      { id: m.creator_id, name: names.get(m.creator_id)?.name ?? "?", status: "yes" },
+      ...mineParts.filter((p) => known(p.user_id)).map((p) => ({ id: p.user_id, name: names.get(p.user_id)?.name ?? "?", status: p.status })),
+    ],
+    others: mineParts.filter((p) => !known(p.user_id) && p.status === "yes").length,
+  };
+}
+
+type SessionCal = { id: number; user_id: number; date: string; kind: string; title: string; detail: string | null; done: number };
+
+/** Kalender von mir und meinen Freunden: Termine und (wo der Plan geteilt ist) Trainingseinheiten. */
+app.get("/calendar", async (c) => {
   const me = c.get("user").id;
   const db = c.env.DB;
-  const from = c.req.query("from") && DATE_RE.test(c.req.query("from")!) ? c.req.query("from")! : today();
-  const owners = [me, ...(await friendIds(db, me))];
-  const { results } = await db
-    .prepare(`SELECT * FROM meetups WHERE creator_id IN (${inList(owners)}) AND date >= ? ORDER BY date, COALESCE(time, '99:99'), id LIMIT 100`)
-    .bind(...owners, from)
+  const from = date(c.req.query("from") ?? today(), "Von");
+  const to = date(c.req.query("to") ?? addDays(from, 41), "Bis");
+  if (to < from || to > addDays(from, 62)) throw new HttpError(400, "Zeitraum ist zu lang");
+  const friends = await friendIds(db, me);
+  const owners = [me, ...friends];
+  const { results: rows } = await db
+    .prepare(
+      `SELECT * FROM meetups WHERE date >= ?1 AND date <= ?2
+       AND (creator_id IN (${owners.map((_, i) => `?${i + 4}`).join(",")}) OR id IN (SELECT meetup_id FROM meetup_participants WHERE user_id = ?3))
+       ORDER BY date, COALESCE(time, '00:00'), id LIMIT 500`,
+    )
+    .bind(from, to, me, ...owners)
     .all<MeetupRow>();
-  const ids = results.map((m) => m.id);
-  const parts = ids.length
-    ? (await db.prepare(`SELECT meetup_id, user_id FROM meetup_participants WHERE meetup_id IN (${inList(ids)})`).bind(...ids).all<{ meetup_id: number; user_id: number }>()).results
-    : [];
-  const users = await usersById(db, [...new Set([...results.map((m) => m.creator_id), ...parts.map((p) => p.user_id)])]);
+  const parts = await participantsOf(db, rows.map((m) => m.id));
+  const planOwners = await visibleOwners(db, me, "plan");
+  const { results: sessions } = await db
+    .prepare(`SELECT id, user_id, date, kind, title, detail, done FROM sessions WHERE user_id IN (${inList(planOwners)}) AND date >= ? AND date <= ? AND kind != 'rest' ORDER BY date, id`)
+    .bind(...planOwners, from, to)
+    .all<SessionCal>();
+  const names = await usersById(db, [...new Set([...owners, ...rows.map((m) => m.creator_id), ...parts.map((p) => p.user_id)])]);
+  const events = rows.map((m) => meetupOut(m, me, friends, parts, names)).filter((x) => x !== null);
   return c.json({
-    meetups: results.map((m) => {
-      const people = [m.creator_id, ...parts.filter((p) => p.meetup_id === m.id && p.user_id !== m.creator_id).map((p) => p.user_id)];
-      return {
-        ...m,
-        mine: m.creator_id === me,
-        creator: users.get(m.creator_id)?.name ?? "?",
-        joined: people.includes(me),
-        // Teilnehmer, die ich nicht kenne (Freunde des Erstellers), zeige ich nur als Anzahl
-        participants: people.filter((id) => id === me || owners.includes(id)).map((id) => ({ id, name: users.get(id)?.name ?? "?" })),
-        others: people.filter((id) => id !== me && !owners.includes(id)).length,
-      };
-    }),
+    from,
+    to,
+    people: owners.map((id) => ({ id, name: names.get(id)?.name ?? "?", me: id === me })),
+    items: [
+      ...events,
+      ...sessions.map((s) => ({
+        type: "session" as const, id: s.id, ownerId: s.user_id, owner: names.get(s.user_id)?.name ?? "?", date: s.date,
+        start: null,
+        end: null,
+        title: s.title, kind: s.kind, note: s.detail, done: !!s.done, mine: s.user_id === me, busy: false,
+      })),
+    ],
   });
 });
 
 app.post("/meetups", async (c) => {
   const b = await body(c);
   const me = c.get("user").id;
+  const db = c.env.DB;
   const d = date(b.date);
-  if (d < today()) throw new HttpError(400, "Der Termin liegt in der Vergangenheit");
-  const time = b.time ? String(b.time) : null;
-  if (time && !TIME_RE.test(time)) throw new HttpError(400, "Uhrzeit ist ungültig");
+  if (d < addDays(today(), -1)) throw new HttpError(400, "Der Termin liegt in der Vergangenheit");
+  const [start, end] = timeRange(time(b.time), time(b.endTime, "Ende"));
+  const visibility = VISIBILITIES.includes(b.visibility as Visibility) ? (b.visibility as Visibility) : "friends";
+  const invite = await inviteList(db, me, b.inviteIds);
   const kind = MEETUP_KINDS.includes(String(b.kind)) ? String(b.kind) : "other";
-  const m = await c.env.DB.prepare("INSERT INTO meetups (creator_id, date, time, kind, title, place, note) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id")
-    .bind(me, d, time, kind, str(b.title, "Titel", 120), str(b.place, "Ort", 120, false), str(b.note, "Notiz", 300, false))
+  const m = await db.prepare("INSERT INTO meetups (creator_id, date, time, end_time, kind, title, place, note, visibility) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
+    .bind(me, d, start, end, kind, str(b.title, "Titel", 120), str(b.place, "Ort", 120, false), str(b.note, "Notiz", 300, false), visibility)
     .first<{ id: number }>();
+  if (invite.length) await db.batch(invite.map((id) => db.prepare("INSERT INTO meetup_participants (meetup_id, user_id, status) VALUES (?, ?, 'invited')").bind(m!.id, id)));
   return c.json({ id: m!.id });
 });
 
-async function visibleMeetup(db: D1Database, me: number, id: number): Promise<MeetupRow> {
+async function inviteList(db: D1Database, me: number, raw: unknown): Promise<number[]> {
+  if (!Array.isArray(raw)) return [];
+  const ids = [...new Set(raw.map(Number))].filter((id) => id !== me);
+  if (!ids.length) return [];
+  const friends = await friendIds(db, me);
+  if (ids.some((id) => !friends.includes(id))) throw new HttpError(400, "Einladen kannst du nur Freunde");
+  return ids;
+}
+
+app.patch("/meetups/:id", async (c) => {
+  const b = await body(c);
+  const me = c.get("user").id;
+  const db = c.env.DB;
+  const m = await db.prepare("SELECT * FROM meetups WHERE id = ? AND creator_id = ?").bind(Number(c.req.param("id")), me).first<MeetupRow>();
+  if (!m) throw new HttpError(404, "Nur wer den Termin angelegt hat, kann ihn ändern");
+  const [start, end] = timeRange("time" in b ? time(b.time) : m.time, "endTime" in b ? time(b.endTime, "Ende") : "time" in b ? null : m.end_time);
+  const visibility = VISIBILITIES.includes(b.visibility as Visibility) ? (b.visibility as Visibility) : m.visibility;
+  const stmts = [
+    db.prepare("UPDATE meetups SET date = ?, time = ?, end_time = ?, kind = ?, title = ?, place = ?, note = ?, visibility = ? WHERE id = ?").bind(
+      "date" in b ? date(b.date) : m.date, start, end,
+      "kind" in b ? (MEETUP_KINDS.includes(String(b.kind)) ? String(b.kind) : "other") : m.kind,
+      "title" in b ? str(b.title, "Titel", 120) : m.title,
+      "place" in b ? str(b.place, "Ort", 120, false) : m.place,
+      "note" in b ? str(b.note, "Notiz", 300, false) : m.note,
+      visibility, m.id,
+    ),
+  ];
+  if ("inviteIds" in b) {
+    // Offene Einladungen werden ersetzt, wer schon zu- oder abgesagt hat, bleibt.
+    const invite = await inviteList(db, me, b.inviteIds);
+    stmts.push(db.prepare(`DELETE FROM meetup_participants WHERE meetup_id = ? AND status = 'invited'${invite.length ? ` AND user_id NOT IN (${inList(invite)})` : ""}`).bind(m.id, ...invite));
+    for (const id of invite) stmts.push(db.prepare("INSERT OR IGNORE INTO meetup_participants (meetup_id, user_id, status) VALUES (?, ?, 'invited')").bind(m.id, id));
+  }
+  await db.batch(stmts);
+  return c.json({ ok: true });
+});
+
+async function rsvp(db: D1Database, me: number, id: number, status: "yes" | "no") {
   const m = await db.prepare("SELECT * FROM meetups WHERE id = ?").bind(id).first<MeetupRow>();
-  if (!m || (m.creator_id !== me && !(await friendIds(db, me)).includes(m.creator_id))) throw new HttpError(404, "Termin nicht gefunden");
-  return m;
+  const parts = m ? await participantsOf(db, [m.id]) : [];
+  const friends = await friendIds(db, me);
+  const invited = parts.some((p) => p.user_id === me);
+  if (!m || !access(m, me, friends, parts) || m.creator_id === me) throw new HttpError(404, "Termin nicht gefunden");
+  if (!invited && m.visibility !== "friends") throw new HttpError(403, "Bei diesem Termin kann nur mitmachen, wer eingeladen ist");
+  if (!invited && status === "no") return;
+  await db.prepare("INSERT INTO meetup_participants (meetup_id, user_id, status) VALUES (?, ?, ?) ON CONFLICT (meetup_id, user_id) DO UPDATE SET status = excluded.status")
+    .bind(m.id, me, status)
+    .run();
 }
 
 app.post("/meetups/:id/join", async (c) => {
-  const me = c.get("user").id;
-  const m = await visibleMeetup(c.env.DB, me, Number(c.req.param("id")));
-  if (m.creator_id !== me) await c.env.DB.prepare("INSERT OR IGNORE INTO meetup_participants (meetup_id, user_id) VALUES (?, ?)").bind(m.id, me).run();
+  await rsvp(c.env.DB, c.get("user").id, Number(c.req.param("id")), "yes");
   return c.json({ ok: true });
 });
 
 app.delete("/meetups/:id/join", async (c) => {
-  const me = c.get("user").id;
-  await c.env.DB.prepare("DELETE FROM meetup_participants WHERE meetup_id = ? AND user_id = ?").bind(Number(c.req.param("id")), me).run();
+  await rsvp(c.env.DB, c.get("user").id, Number(c.req.param("id")), "no");
   return c.json({ ok: true });
 });
 
