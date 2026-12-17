@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import {
   SHARE_CATEGORIES, SHARE_DEFAULTS, activeDays, addDays, badges, bestEfforts, coachSuggestion, isoDate, leaderboard,
-  monthStart, recovery, simplifyRoute, streak, sumBy, weekStart,
+  addMonths, monthOverview, monthStart, periodStats, weekOverview, recovery, simplifyRoute, streak, sumBy, weekStart,
   type ActivityLite, type DailyMetrics, type SessionLite, type ShareCategory,
 } from "../shared/logic";
 import { requireUser } from "./auth";
@@ -483,6 +483,59 @@ app.get("/health", async (c) => {
     return { from, km: Math.round(acts.filter((a) => a.start_time.slice(0, 10) >= from && a.start_time.slice(0, 10) <= to).reduce((s, a) => s + (a.distance_m ?? 0), 0) / 100) / 10 };
   });
   return c.json({ latest, recovery: recovery(latest, hrvHist, metrics.slice(-15, -1).map((m) => m.resting_hr ?? 0)), nights: metrics.slice(-7), weeks });
+});
+
+// Monatsüberblick: Summen, Durchschnitte und Vergleich zum Vormonat, dazu ein Halbjahresverlauf
+app.get("/health/month", async (c) => {
+  const me = c.get("user").id;
+  const t = today();
+  const q = c.req.query("m");
+  const month = q && /^\d{4}-(0[1-9]|1[0-2])$/.test(q) ? q : t.slice(0, 7);
+  if (month > t.slice(0, 7)) throw new HttpError(400, "Monat liegt in der Zukunft");
+  const histFrom = addMonths(month, -5) + "-01";
+  const end = addMonths(month, 1) + "-01";
+  const [{ results: acts }, { results: metrics }] = await Promise.all([
+    c.env.DB.prepare("SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m, calories FROM activities WHERE user_id = ? AND start_time >= ? AND start_time < ?")
+      .bind(me, histFrom, end)
+      .all<ActivityLite & { calories: number | null }>(),
+    c.env.DB.prepare("SELECT * FROM daily_metrics WHERE user_id = ? AND date >= ? AND date < ? ORDER BY date")
+      .bind(me, histFrom, end)
+      .all<DailyMetrics>(),
+  ]);
+  const overview = monthOverview(month, t, acts, metrics);
+  const history = Array.from({ length: 6 }, (_, i) => {
+    const m = addMonths(month, i - 5);
+    const s = periodStats(m + "-01", addDays(addMonths(m, 1) + "-01", -1), acts, metrics);
+    return { month: m, distance_m: s.activities.distance_m, count: s.activities.count, sleep_s: s.sleep.avg_s, steps: s.steps.avg };
+  });
+  return c.json({ ...overview, history, firstMonth: (await c.env.DB.prepare("SELECT MIN(m) AS m FROM (SELECT MIN(substr(start_time, 1, 7)) AS m FROM activities WHERE user_id = ? UNION ALL SELECT MIN(substr(date, 1, 7)) FROM daily_metrics WHERE user_id = ?)").bind(me, me).first<{ m: string | null }>())?.m ?? null });
+});
+
+// Wochenüberblick: wie der Monatsüberblick, Woche Mo bis So, dazu 8 Wochen Verlauf
+app.get("/health/week", async (c) => {
+  const me = c.get("user").id;
+  const t = today();
+  const q = c.req.query("w");
+  const week = weekStart(q && DATE_RE.test(q) && !isNaN(Date.parse(q)) ? q : t);
+  if (week > weekStart(t)) throw new HttpError(400, "Woche liegt in der Zukunft");
+  const histFrom = addDays(week, -7 * 7);
+  const end = addDays(week, 7);
+  const [{ results: acts }, { results: metrics }] = await Promise.all([
+    c.env.DB.prepare("SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m, calories FROM activities WHERE user_id = ? AND start_time >= ? AND start_time < ?")
+      .bind(me, histFrom, end)
+      .all<ActivityLite & { calories: number | null }>(),
+    c.env.DB.prepare("SELECT * FROM daily_metrics WHERE user_id = ? AND date >= ? AND date < ? ORDER BY date")
+      .bind(me, histFrom, end)
+      .all<DailyMetrics>(),
+  ]);
+  const overview = weekOverview(week, t, acts, metrics);
+  const history = Array.from({ length: 8 }, (_, i) => {
+    const w = addDays(week, -7 * (7 - i));
+    const s = periodStats(w, addDays(w, 6), acts, metrics);
+    return { from: w, distance_m: s.activities.distance_m, count: s.activities.count, sleep_s: s.sleep.avg_s, steps: s.steps.avg };
+  });
+  const first = await c.env.DB.prepare("SELECT MIN(d) AS d FROM (SELECT MIN(substr(start_time, 1, 10)) AS d FROM activities WHERE user_id = ? UNION ALL SELECT MIN(date) FROM daily_metrics WHERE user_id = ?)").bind(me, me).first<{ d: string | null }>();
+  return c.json({ ...overview, history, firstWeek: first?.d ? weekStart(first.d) : null });
 });
 
 // ---------- Profil eines Freundes ----------
