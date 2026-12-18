@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { TabProps } from "../App";
 import { api } from "../api";
 import { Loading, TYPE_LABEL, todayIso, useLoad } from "../util";
+import { CalendarBar, useCalendars, type Calendars } from "./CalendarShare";
 import { addDays, weekStart } from "../../shared/logic";
 import DayPlanner from "./DayPlanner";
 
@@ -12,19 +13,17 @@ type Status = "invited" | "yes" | "no";
 type Item = {
   type: "event" | "session"; id: number; ownerId: number; owner: string; date: string; start: string | null; end: string | null;
   title: string; kind: string; mine: boolean; busy: boolean;
-  place?: string | null; note?: string | null; visibility?: Visibility; myStatus?: Status | null; canJoin?: boolean;
+  place?: string | null; note?: string | null; calendarId?: number | null; calendarName?: string | null; myStatus?: Status | null; canJoin?: boolean;
   participants?: { id: number; name: string; status: Status }[]; others?: number; done?: boolean;
 };
 type Person = { id: number; name: string; me: boolean };
 type CalData = { from: string; to: string; people: Person[]; items: Item[] };
-type Visibility = "friends" | "busy" | "private";
 type Notify = (m: string) => void;
 
 const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const COLORS = ["var(--accent)", "var(--blue)", "var(--orange)", "var(--green)", "#c58bff", "#ff6fa8", "#5ee0d0"];
 const EVENT_KINDS = ["run", "ride", "strength", "swim", "hike", "walk", "mobility", "appointment", "work", "social", "other"];
 const TRAINING = new Set(["run", "ride", "strength", "swim", "hike", "walk", "mobility"]);
-const VIS_LABEL: Record<Visibility, string> = { friends: "Freunde sehen alles, können mitmachen", busy: "Freunde sehen nur „belegt“", private: "Nur ich und Eingeladene" };
 
 const dayLabel = (d: string, opts: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" }) =>
   new Date(d + "T12:00:00").toLocaleDateString("de-DE", opts);
@@ -43,25 +42,26 @@ async function attempt(fn: () => Promise<unknown>, notify: Notify, after?: () =>
 export default function Calendar(props: TabProps) {
   const [view, setView] = useState<"day" | "month">(() => (sessionStorage.getItem("fitcrew-cal-view") === "month" ? "month" : "day"));
   const pick = (v: "day" | "month") => (setView(v), sessionStorage.setItem("fitcrew-cal-view", v));
+  const cals = useCalendars();
   return (
     <>
       <div className="seg">
         <button className={view === "day" ? "on" : ""} onClick={() => pick("day")}>Mein Tag</button>
         <button className={view === "month" ? "on" : ""} onClick={() => pick("month")}>Monat</button>
       </div>
-      {view === "day" ? <DayPlanner notify={props.notify} /> : <CalendarMonth {...props} />}
+      <CalendarBar cals={cals} notify={props.notify} />
+      {view === "day" ? <DayPlanner notify={props.notify} cal={cals.cal} calendars={cals.data} /> : <CalendarMonth {...props} cal={cals.cal} calendars={cals.data} />}
     </>
   );
 }
 
-function CalendarMonth({ notify }: TabProps) {
+function CalendarMonth({ notify, cal, calendars }: TabProps & { cal: string; calendars: Calendars | null }) {
   const [day, setDay] = useState(todayIso());
   const [month, setMonth] = useState(day.slice(0, 8) + "01");
   const gridStart = weekStart(month);
-  const { data, error, reload } = useLoad<CalData>(`/calendar?from=${gridStart}&to=${addDays(gridStart, 41)}`);
+  const { data, error, reload } = useLoad<CalData>(`/calendar?from=${gridStart}&to=${addDays(gridStart, 41)}&cal=${cal}`);
   const [hidden, setHidden] = useState<number[]>([]);
   const [form, setForm] = useState<{ edit?: Item } | null>(null);
-  const [inviting, setInviting] = useState(false);
   if (!data) return <Loading error={error} />;
 
   const color = (id: number) => COLORS[Math.max(0, data.people.findIndex((p) => p.id === id)) % COLORS.length];
@@ -105,53 +105,20 @@ function CalendarMonth({ notify }: TabProps) {
               <i className="dot" style={{ background: color(p.id) }} />{p.me ? "Ich" : p.name}
             </button>
           ))}
-          <button className={"pill" + (inviting ? " on" : "")} onClick={() => setInviting(!inviting)}>+ Leute einladen</button>
         </div>
       </div>
-      {inviting && <InviteCard alone={data.people.length < 2} notify={notify} />}
 
       <div className="between" style={{ alignItems: "center" }}>
         <div className="section">{dayLabel(day)}</div>
         <button className="btn small" onClick={() => setForm({})}>+ Termin</button>
       </div>
       {form && (
-        <EventForm date={day} edit={form.edit} friends={data.people.filter((p) => !p.me)} notify={notify}
+        <EventForm date={day} edit={form.edit} cal={cal} calendars={calendars} notify={notify}
           onDone={(changed) => (setForm(null), changed && reload())} />
       )}
-      {agenda.length === 0 && !form && <div className="empty">Nichts eingetragen. Tipp auf „+ Termin“, um etwas einzutragen und Freunde einzuladen.</div>}
+      {agenda.length === 0 && !form && <div className="empty">Nichts eingetragen. Tipp auf „+ Termin“, um etwas einzutragen.</div>}
       {agenda.map((i) => <ItemCard key={i.type + i.id} i={i} color={color(i.ownerId)} notify={notify} reload={reload} onEdit={() => setForm({ edit: i })} />)}
     </>
-  );
-}
-
-/** Neue Leute in den gemeinsamen Kalender holen: wer den Code eingibt, wird Freund und sieht den Kalender. */
-function InviteCard({ alone, notify }: { alone: boolean; notify: Notify }) {
-  const { data, error } = useLoad<{ inviteCode: string }>("/friends");
-  if (!data) return <Loading error={error} />;
-  const share = async () => {
-    const text = `Komm in unseren gemeinsamen FitCrew-Kalender! Öffne ${location.origin} und gib unter Crew → Freunde meinen Code ein: ${data.inviteCode}`;
-    try {
-      if (navigator.share) await navigator.share({ title: "FitCrew-Kalender", text });
-      else {
-        await navigator.clipboard.writeText(text);
-        notify("Einladung kopiert");
-      }
-    } catch {
-      /* abgebrochen */
-    }
-  };
-  return (
-    <div className="card hl">
-      <div style={{ fontWeight: 600, fontSize: 14 }}>Leute zum gemeinsamen Kalender einladen</div>
-      <div className="row">
-        <div className="grow display accent" style={{ fontSize: 26, fontWeight: 700, letterSpacing: 3 }}>{data.inviteCode}</div>
-        <button className="btn small" onClick={share}>Einladung teilen</button>
-      </div>
-      <div className="small muted" style={{ lineHeight: 1.45 }}>
-        Wer deinen Code eingibt, ist mit dir befreundet. Dann seht ihr gegenseitig eure Termine, jeder kann selbst etwas eintragen und die anderen dazu einladen.
-        {alone ? " Noch ist niemand dabei." : ""} Zugang zur App gibst du ihnen außerdem in Cloudflare Access frei.
-      </div>
-    </div>
   );
 }
 
@@ -164,7 +131,7 @@ function ItemCard({ i, color, notify, reload, onEdit }: { i: Item; color: string
       <div className="between">
         <div className="grow">
           <div className="small muted">
-            {[i.type === "session" ? null : timeText(i), i.busy ? null : TYPE_LABEL[i.kind] ?? "Termin", i.mine ? null : i.owner, i.type === "session" ? "aus dem Plan" : null].filter(Boolean).join(" · ")}
+            {[i.type === "session" ? null : timeText(i), i.busy ? null : TYPE_LABEL[i.kind] ?? "Termin", i.mine ? null : i.owner, i.type === "session" ? "aus dem Plan" : null, i.calendarName ? `📅 ${i.calendarName}` : null].filter(Boolean).join(" · ")}
           </div>
           <div style={{ fontWeight: 600, fontSize: 15, opacity: i.busy ? 0.7 : 1 }}>{i.title}{i.done ? " ✓" : ""}</div>
         </div>
@@ -181,7 +148,6 @@ function ItemCard({ i, color, notify, reload, onEdit }: { i: Item; color: string
       {i.type === "event" && !i.busy && (
         <div className="small muted">
           {[going.length && `Dabei: ${going.join(", ")}${i.others ? ` +${i.others}` : ""}`, invited.length && `Eingeladen: ${invited.join(", ")}`, declined.length && `Abgesagt: ${declined.join(", ")}`].filter(Boolean).join(" · ")}
-          {i.mine && i.visibility ? ` · ${VIS_LABEL[i.visibility]}` : ""}
         </div>
       )}
       {i.type === "event" && !i.busy && (
@@ -201,9 +167,15 @@ function ItemCard({ i, color, notify, reload, onEdit }: { i: Item; color: string
   );
 }
 
-export function EventForm({ date, time, edit, friends, notify, onDone }: {
-  date: string; time?: { start: string; end: string }; edit?: Item; friends: { id: number; name: string }[]; notify: Notify; onDone: (changed: boolean) => void;
+export function EventForm({ date, time, edit, cal, calendars, notify, onDone }: {
+  date: string; time?: { start: string; end: string }; edit?: Item; cal: string; calendars: Calendars | null; notify: Notify; onDone: (changed: boolean) => void;
 }) {
+  const shared = calendars?.calendars ?? [];
+  // Einladen kann ich Freunde und alle aus meinen gemeinsamen Kalendern
+  const friends = [...new Map([
+    ...(calendars?.friends ?? []).map((p) => [p.id, p] as const),
+    ...shared.flatMap((c) => c.members.filter((m) => !m.me && m.status === "member")).map((m) => [m.id, { id: m.id, name: m.name }] as const),
+  ]).values()];
   const [f, setF] = useState({
     date: edit?.date ?? date,
     allDay: edit ? !edit.start : false,
@@ -213,9 +185,8 @@ export function EventForm({ date, time, edit, friends, notify, onDone }: {
     title: edit?.title ?? "",
     place: edit?.place ?? "",
     note: edit?.note ?? "",
-    visibility: (edit?.visibility ?? "busy") as Visibility,
+    calendarId: edit ? (edit.calendarId ? String(edit.calendarId) : "me") : shared.some((c) => String(c.id) === cal) ? cal : "me",
   });
-  const [visTouched, setVisTouched] = useState(!!edit);
   const [invite, setInvite] = useState<number[]>(edit?.participants?.filter((p) => p.id !== edit.ownerId && p.status === "invited").map((p) => p.id) ?? []);
   const set = (k: "date" | "time" | "endTime" | "title" | "place" | "note") => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const save = async (e: React.FormEvent) => {
@@ -223,7 +194,7 @@ export function EventForm({ date, time, edit, friends, notify, onDone }: {
     const payload = {
       date: f.date, time: f.allDay ? null : f.time || null, endTime: f.allDay ? null : f.endTime || null, kind: f.kind,
       title: f.title.trim() || (TRAINING.has(f.kind) ? `${TYPE_LABEL[f.kind]} zusammen` : TYPE_LABEL[f.kind] ?? "Termin"),
-      place: f.place, note: f.note, visibility: f.visibility, inviteIds: invite,
+      place: f.place, note: f.note, calendarId: f.calendarId === "me" ? null : Number(f.calendarId), inviteIds: invite,
     };
     await attempt(
       () => (edit ? api(`/meetups/${edit.id}`, { method: "PATCH", body: payload }) : api("/meetups", { body: payload })),
@@ -239,7 +210,7 @@ export function EventForm({ date, time, edit, friends, notify, onDone }: {
         <label className="field">Art
           <select className="input" value={f.kind} onChange={(e) => {
             const kind = e.target.value;
-            setF({ ...f, kind, visibility: visTouched ? f.visibility : TRAINING.has(kind) ? "friends" : "busy" });
+            setF({ ...f, kind });
           }}>
             {EVENT_KINDS.map((k) => <option key={k} value={k}>{TYPE_LABEL[k] ?? k}</option>)}
           </select>
@@ -256,15 +227,16 @@ export function EventForm({ date, time, edit, friends, notify, onDone }: {
       )}
       <label className="field">Ort<input className="input" value={f.place} onChange={set("place")} placeholder="optional" maxLength={120} /></label>
       <label className="field">Notiz<input className="input" value={f.note} onChange={set("note")} placeholder="optional" maxLength={300} /></label>
-      <label className="field">Wer sieht das?
-        <select className="input" value={f.visibility} onChange={(e) => (setVisTouched(true), setF({ ...f, visibility: e.target.value as Visibility }))}>
-          {(Object.keys(VIS_LABEL) as Visibility[]).map((v) => <option key={v} value={v}>{VIS_LABEL[v]}</option>)}
+      <label className="field">In welchen Kalender?
+        <select className="input" value={f.calendarId} onChange={(e) => setF({ ...f, calendarId: e.target.value })}>
+          <option value="me">Mein Kalender (nur ich und Eingeladene)</option>
+          {shared.map((c) => <option key={c.id} value={String(c.id)}>{c.name} (sehen alle {c.members.filter((m) => m.status === "member").length} Mitglieder)</option>)}
         </select>
       </label>
       {friends.length > 0 && (
         <>
-          <div className="label">Freunde einladen</div>
-          <div className="small muted">Der Termin landet auch in ihrem Kalender, sie können zu- oder absagen.</div>
+          <div className="label">Zu diesem Termin einladen</div>
+          <div className="small muted">Bekommt eine Einladung und kann zu- oder absagen.</div>
           <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
             {friends.map((fr) => (
               <button type="button" key={fr.id} className={"pill" + (invite.includes(fr.id) ? " on" : "")}
