@@ -15,12 +15,14 @@ type Activity = {
 type FeedData = {
   recap: { from: string; to: string; totalKm: number; count: number; topKm: { name: string; km: number } | null; topHm: { name: string; hm: number } | null } | null;
   activities: Activity[];
+  more?: boolean;
 };
 
 const REACTION_LABEL: Record<string, string> = { kudos: "Kudos", strong: "Stark", respect: "Respekt" };
 
 export default function Feed({ notify, me, go }: TabProps) {
-  const { data, error, reload } = useLoad<FeedData>("/feed");
+  const [limit, setLimit] = useState(20);
+  const { data, error, reload } = useLoad<FeedData>(`/feed?limit=${limit}`);
   const [adding, setAdding] = useState(false);
   if (!data) return <Loading error={error} />;
   return (
@@ -56,6 +58,9 @@ export default function Feed({ notify, me, go }: TabProps) {
       {data.activities.map((a) => (
         <ActivityCard key={a.id} a={a} reload={reload} notify={notify} />
       ))}
+      {data.more && limit < 200 && (
+        <button className="btn ghost" onClick={() => setLimit((l) => Math.min(l + 20, 200))}>Ältere Aktivitäten laden</button>
+      )}
     </>
   );
 }
