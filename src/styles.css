@@ -32,7 +32,7 @@ h1, h2, .display { font-family: "Space Grotesk", sans-serif; letter-spacing: -0.
 .subnav button { background: none; border: 0; padding: 8px 0 10px; font-size: 15px; font-weight: 600; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .subnav button.on { color: var(--text); border-bottom-color: var(--accent); }
 .home-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.shortcuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.shortcuts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .shortcut { background: var(--card); border: 0; border-radius: 14px; padding: 12px 6px; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text); cursor: pointer; text-align: center; line-height: 1.25; }
 .shortcut .ico { font-size: 20px; line-height: 1; }
 .shortcut.on { outline: 1px solid var(--accent); }
@@ -178,3 +178,6 @@ textarea.input { padding: 10px 12px; min-height: 70px; }
 .mic.on { background: var(--orange); color: #fff; }
 .dim { opacity: 0.5; }
 .badge-ring { width: 36px; height: 36px; }
+.pill.known { text-align: left; }
+.pill.known .muted { font-weight: 500; margin-left: 4px; }
+.card.ex-stat { border: 0; color: var(--text); text-align: left; cursor: pointer; font: inherit; gap: 8px; }

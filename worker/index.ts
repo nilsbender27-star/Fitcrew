@@ -12,8 +12,8 @@ import { isPushEndpoint, notifyUser, pushEnabled, type PushMessage } from "./pus
 import { hourly, registerFeatures, sendReminders, settingsOf } from "./features";
 import { StravaError, authorizeUrl, backfillStrava, connect as connectStrava, disconnect as disconnectStrava, stravaEnabled, syncStravaAll, syncStravaUser } from "./strava";
 import { hookStatements, newHookToken, parseHookBody, sha256Hex } from "./healthHook";
-import { pausedBy } from "../shared/library";
-import { dayHint } from "../shared/features";
+import { LIBRARY, pausedBy } from "../shared/library";
+import { canonicalName, dayHint } from "../shared/features";
 
 const app = new Hono<AppEnv>().basePath("/api");
 export const REMINDER_CRON = "*/15 * * * *";
@@ -1142,8 +1142,13 @@ app.get("/exercises", async (c) => {
   )
     .bind(c.get("user").id, d)
     .all();
+  // Alle bisher eingetragenen Übungen mit den Werten vom letzten Mal, damit der Kraft-Log sie mit einem Tipp wieder anlegt
   const { results: recent } = await c.env.DB.prepare(
-    "SELECT name, MAX(weight_kg) AS best_kg, MAX(date) AS last FROM exercises WHERE user_id = ? GROUP BY name ORDER BY last DESC LIMIT 20",
+    `SELECT name, sets, reps, weight_kg AS last_kg, best_kg, n AS times, date AS last FROM (
+       SELECT name, sets, reps, weight_kg, date, MAX(weight_kg) OVER (PARTITION BY name) AS best_kg, COUNT(*) OVER (PARTITION BY name) AS n,
+              ROW_NUMBER() OVER (PARTITION BY name ORDER BY date DESC, id DESC) AS rn
+       FROM exercises WHERE user_id = ?
+     ) WHERE rn = 1 ORDER BY last DESC, times DESC LIMIT 100`,
   )
     .bind(c.get("user").id)
     .all();
@@ -1152,10 +1157,15 @@ app.get("/exercises", async (c) => {
 
 app.post("/exercises", async (c) => {
   const b = await body(c);
+  const me = c.get("user").id;
+  // „bankdrücken“ und „Bankdrücken “ sollen dieselbe Übung sein, sonst zerfällt die Statistik
+  const { results: own } = await c.env.DB.prepare("SELECT DISTINCT name FROM exercises WHERE user_id = ?").bind(me).all<{ name: string }>();
+  const ownNames = own.map((r) => r.name);
+  const name = canonicalName(str(b.name, "Übung", 80)!, [...ownNames, ...LIBRARY.map((e) => e.name)]);
   const r = await c.env.DB.prepare("INSERT INTO exercises (user_id, date, name, sets, reps, weight_kg) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
-    .bind(c.get("user").id, date(b.date), str(b.name, "Übung", 80), Math.round(numIn(b.sets, "Sätze", 1, 30)), Math.round(numIn(b.reps, "Wiederholungen", 1, 500)), numIn(b.weightKg ?? 0, "Gewicht", 0, 1000))
+    .bind(me, date(b.date), name, Math.round(numIn(b.sets, "Sätze", 1, 30)), Math.round(numIn(b.reps, "Wiederholungen", 1, 500)), numIn(b.weightKg ?? 0, "Gewicht", 0, 1000))
     .first<{ id: number }>();
-  return c.json({ id: r!.id });
+  return c.json({ id: r!.id, name, isNew: !ownNames.includes(name) });
 });
 
 app.patch("/exercises/:id", async (c) => {

@@ -1,28 +1,134 @@
 import { useState } from "react";
 import { api } from "../api";
 import { Loading, todayIso, useLoad } from "../util";
-import { e1rm } from "../../shared/features";
+import { e1rm, type StrengthStats } from "../../shared/features";
 import { INJURY_AREAS, LIBRARY, MUSCLE_GROUPS, findExercise, type LibExercise } from "../../shared/library";
 import { LineChart, Sheet, ValueTable, fmtDate, num } from "../ui";
 import { RoutineList } from "./Routines";
 
 type Notify = (m: string) => void;
-type Sub = "lifts" | "body" | "library" | "injuries";
+type Sub = "stats" | "lifts" | "body" | "library" | "injuries";
 
-/** Tab Plan → Fortschritt: Diagramme pro Übung, Körperwerte, Übungsbibliothek und Verletzungs-Tagebuch. */
+/** Tab Training → Statistik: Überblick über alle Übungen, Diagramme pro Übung, Körperwerte, Übungsbibliothek und Verletzungs-Tagebuch. */
 export default function Progress({ notify, initialExercise }: { notify: Notify; initialExercise?: string | null }) {
-  const [sub, setSub] = useState<Sub>("lifts");
+  const [sub, setSub] = useState<Sub>(initialExercise ? "lifts" : "stats");
+  const [exercise, setExercise] = useState<string | null>(initialExercise || null);
+  const open = (name: string) => (setExercise(name), setSub("lifts"), window.scrollTo(0, 0));
   return (
     <>
       <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-        {([["lifts", "Übungen"], ["body", "Körperwerte"], ["library", "Bibliothek"], ["injuries", "Verletzungen"]] as const).map(([k, l]) => (
+        {([["stats", "Überblick"], ["lifts", "Pro Übung"], ["body", "Körperwerte"], ["library", "Bibliothek"], ["injuries", "Verletzungen"]] as const).map(([k, l]) => (
           <button key={k} className={"pill" + (sub === k ? " on" : "")} onClick={() => setSub(k)}>{l}</button>
         ))}
       </div>
-      {sub === "lifts" && <Lifts initial={initialExercise ?? null} />}
+      {sub === "stats" && <Overview open={open} />}
+      {sub === "lifts" && <Lifts key={exercise ?? ""} initial={exercise} />}
       {sub === "body" && <Body notify={notify} />}
       {sub === "library" && <Library />}
       {sub === "injuries" && <Injuries notify={notify} />}
+    </>
+  );
+}
+
+// ---------- Überblick über alle Übungen ----------
+
+const kg = (v: number, d = 1) => v.toLocaleString("de-DE", { maximumFractionDigits: d });
+const tonnes = (v: number) => (v >= 10000 ? `${kg(v / 1000, 1)} t` : `${kg(v, 0)} kg`);
+
+function Overview({ open }: { open: (name: string) => void }) {
+  const { data, error } = useLoad<StrengthStats>("/exercises/stats");
+  const [sort, setSort] = useState<"last" | "change" | "best">("last");
+  if (!data) return <Loading error={error} />;
+  if (!data.exercises.length) return <div className="empty">Sobald du im Kraft-Log Sätze abhakst, siehst du hier deine Statistik: Bestwerte, Fortschritt pro Übung und dein Trainingsvolumen pro Woche.</div>;
+  const { last30: a, prev30: b } = data;
+  const delta = (x: number, y: number) => (y > 0 ? Math.round(((x - y) / y) * 100) : null);
+  const tiles: [string, string, number | null][] = [
+    ["Trainingstage", String(a.days), delta(a.days, b.days)],
+    ["Sätze", String(a.sets), delta(a.sets, b.sets)],
+    ["Bewegt", tonnes(a.volume), delta(a.volume, b.volume)],
+  ];
+  const list = [...data.exercises].sort((x, y) =>
+    sort === "change" ? (y.changePct ?? -1e9) - (x.changePct ?? -1e9) : sort === "best" ? y.bestE1rm - x.bestE1rm : y.last.localeCompare(x.last));
+  return (
+    <>
+      <div className="card">
+        <div style={{ fontWeight: 600 }}>Letzte 30 Tage</div>
+        <div className="grid3">
+          {tiles.map(([l, v, d]) => (
+            <div key={l}>
+              <div className="label">{l}</div>
+              <div className="value">{v}</div>
+              {d != null && <div className={"small " + (d > 0 ? "ok" : "muted")}>{d > 0 ? "+" : ""}{d} % zum Vormonat</div>}
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="card">
+        <div style={{ fontWeight: 600 }}>Volumen pro Woche</div>
+        <WeekBars weeks={data.weeks} />
+      </div>
+      <div className="between" style={{ alignItems: "center" }}>
+        <div className="section">Deine Übungen ({data.exercises.length})</div>
+        <select className="input" style={{ width: "auto", minHeight: 34 }} aria-label="Sortieren" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+          <option value="last">Zuletzt trainiert</option>
+          <option value="change">Größter Fortschritt</option>
+          <option value="best">Stärkste</option>
+        </select>
+      </div>
+      {list.map((e) => (
+        <button key={e.name} className="card ex-stat" onClick={() => open(e.name)} aria-label={`${e.name}: Verlauf ansehen`}>
+          <div className="between">
+            <div style={{ fontWeight: 600 }}>{e.name}{e.rising ? " 🔥" : ""}</div>
+            {e.changePct != null && <div className={"small " + (e.changePct > 0 ? "ok" : "muted")}>{e.changePct > 0 ? "+" : ""}{kg(e.changePct)} %</div>}
+          </div>
+          <div className="grid3 small">
+            {e.bestKg ? (
+              <>
+                <div><div className="label">Bestes Gewicht</div>{kg(e.bestKg)} kg</div>
+                <div><div className="label">1RM geschätzt</div>{kg(e.bestE1rm)} kg</div>
+              </>
+            ) : (
+              <>
+                <div><div className="label">Meiste Wdh.</div>{e.bestReps}</div>
+                <div><div className="label">Eigengewicht</div>ohne Zusatzgewicht</div>
+              </>
+            )}
+            <div><div className="label">Trainings</div>{e.days}× · {e.sets} Sätze</div>
+          </div>
+          <div className="small muted">
+            Zuletzt {fmtDate(e.last, { day: "numeric", month: "short" })}: {e.lastReps} × {e.lastKg ? `${kg(e.lastKg)} kg` : "ohne Gewicht"}
+            {e.changePct != null ? ` · 1RM seit ${fmtDate(e.first, { day: "numeric", month: "short" })}` : ""}
+          </div>
+        </button>
+      ))}
+      <div className="small muted">🔥 = neuer Bestwert in den letzten 4 Wochen. Der Fortschritt vergleicht das geschätzte 1RM vom ersten und letzten Training.</div>
+    </>
+  );
+}
+
+/** Säulen fürs Wochen-Volumen, die aktuelle Woche hervorgehoben. */
+function WeekBars({ weeks }: { weeks: StrengthStats["weeks"] }) {
+  const [pick, setPick] = useState<number | null>(null);
+  const max = Math.max(1, ...weeks.map((w) => w.volume));
+  const W = 340, H = 120, gap = 6, bw = (W - gap * (weeks.length - 1)) / weeks.length;
+  const sel = weeks[pick ?? weeks.length - 1]!;
+  return (
+    <>
+      <div className="small"><b>{tonnes(sel.volume)}</b> <span className="muted">in der Woche ab {fmtDate(sel.week, { day: "numeric", month: "short" })} · {sel.days} Tage · {sel.sets} Sätze</span></div>
+      <svg viewBox={`0 0 ${W} ${H + 16}`} width="100%" role="img" aria-label={`Volumen der letzten ${weeks.length} Wochen`} style={{ display: "block" }}>
+        {weeks.map((w, i) => {
+          const h = w.volume ? Math.max(3, (w.volume / max) * H) : 2;
+          const on = i === (pick ?? weeks.length - 1);
+          return (
+            <g key={w.week} onClick={() => setPick(i)} style={{ cursor: "pointer" }}>
+              <rect x={i * (bw + gap)} y={0} width={bw} height={H} fill="transparent" />
+              <rect x={i * (bw + gap)} y={H - h} width={bw} height={h} rx="3" fill={on ? "var(--accent)" : "var(--line)"} />
+            </g>
+          );
+        })}
+        <text x={0} y={H + 13} fontSize="10" fill="var(--muted)">{fmtDate(weeks[0]!.week, { day: "numeric", month: "short" })}</text>
+        <text x={W} y={H + 13} fontSize="10" fill="var(--muted)" textAnchor="end">diese Woche</text>
+      </svg>
     </>
   );
 }
