@@ -86,6 +86,9 @@ export default function Home({ me, go }: TabProps) {
         <button className={"shortcut" + (strengthToday ? " on" : "")} onClick={() => openPlan("strength")}>
           <span className="ico" aria-hidden="true">🏋️</span>Kraft-Log
         </button>
+        <button className="shortcut" onClick={() => openPlan("progress")}>
+          <span className="ico" aria-hidden="true">📈</span>Statistik
+        </button>
         <button className="shortcut" onClick={() => (sessionStorage.setItem("fitcrew-cal-view", "day"), go("cal"))}>
           <span className="ico" aria-hidden="true">🗓️</span>Tagesplaner
         </button>

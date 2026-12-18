@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   beats, challengeScores, computeRecords, dayHint, e1rm, exerciseProgress, fmtRecord, freeSlots, localParts, milestoneBadges, optimizeDay,
-  sleepRhythm, weekStreak, yearReview,
+  canonicalName, sleepRhythm, strengthStats, weekStreak, yearReview,
 } from "../shared/features";
 import { generatePlan, pausedBy, toCsv, INJURY_AREAS, LIBRARY, ROUTINES } from "../shared/library";
 import { recovery } from "../shared/logic";
@@ -208,5 +208,31 @@ describe("CSV-Export", () => {
   it("schreibt Excel-taugliches CSV", () => {
     const csv = toCsv([{ a: 1.5, b: 'Lauf; "schnell"' }, { a: null, b: "=HYPERLINK()" }], ["a", "b"]);
     expect(csv).toBe('\uFEFFa;b\r\n1,5;"Lauf; ""schnell"""\r\n;\'=HYPERLINK()\r\n');
+  });
+});
+
+describe("Kraft-Statistik", () => {
+  const L = (name: string, date: string, weight_kg: number, reps = 5, done_sets = 3) => ({ name, date, weight_kg, reps, done_sets });
+  it("fasst Übungen, Wochen und 30 Tage zusammen", () => {
+    const s = strengthStats([
+      L("Bankdrücken", "2026-10-01", 60), L("Bankdrücken", "2026-12-10", 70), L("Bankdrücken", "2026-12-16", 72.5),
+      L("Kniebeuge", "2026-12-15", 100), L("Kniebeuge", "2026-12-14", 0, 5, 0),
+    ], "2026-12-17");
+    expect(s.exercises.map((e) => e.name)).toEqual(["Bankdrücken", "Kniebeuge"]);
+    const b = s.exercises[0]!;
+    expect(b.days).toBe(3);
+    expect(b.bestKg).toBe(72.5);
+    expect(b.lastKg).toBe(72.5);
+    expect(b.changePct).toBe(20.9);
+    expect(b.rising).toBe(true);
+    expect(s.exercises[1]!.changePct).toBeNull();
+    expect(s.weeks).toHaveLength(12);
+    expect(s.weeks.at(-1)).toEqual({ week: "2026-12-14", days: 2, sets: 6, volume: 2588 });
+    expect(s.last30.days).toBe(3);
+    expect(s.prev30.days).toBe(0);
+  });
+  it("vereinheitlicht die Schreibweise", () => {
+    expect(canonicalName("  bankdrücken ", ["Bankdrücken"])).toBe("Bankdrücken");
+    expect(canonicalName("Face  Pulls", [])).toBe("Face Pulls");
   });
 });

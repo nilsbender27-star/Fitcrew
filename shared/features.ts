@@ -228,6 +228,58 @@ export function exerciseProgress(lifts: Lift[]): ProgressPoint[] {
   return [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
+export type ExerciseStat = {
+  name: string; days: number; first: string; last: string; sets: number; volume: number;
+  bestKg: number; bestE1rm: number; bestReps: number; lastKg: number; lastReps: number;
+  /** Geschätztes 1RM vom letzten Training im Vergleich zum ersten, in Prozent. Null bei nur einem Training. */
+  changePct: number | null;
+  /** Bestes 1RM der letzten 4 Wochen ist ein neuer Bestwert. */
+  rising: boolean;
+};
+type Period = { days: number; sets: number; volume: number };
+export type StrengthStats = { exercises: ExerciseStat[]; weeks: ({ week: string } & Period)[]; last30: Period; prev30: Period };
+
+/** Statistik über alle Übungen: pro Übung Bestwerte und Entwicklung, dazu Wochen-Volumen und die letzten 30 Tage. */
+export function strengthStats(lifts: Lift[], today: string, weekCount = 12): StrengthStats {
+  const done = lifts.filter((l) => l.done_sets > 0);
+  const byName = new Map<string, Lift[]>();
+  for (const l of done) byName.set(l.name, [...(byName.get(l.name) ?? []), l]);
+  const recentFrom = addDays(today, -27);
+  const exercises: ExerciseStat[] = [...byName].map(([name, ls]) => {
+    const pts = exerciseProgress(ls);
+    const first = pts[0]!, last = pts[pts.length - 1]!;
+    const best = Math.max(...pts.map((p) => p.e1rm));
+    const before = pts.filter((p) => p.date < recentFrom);
+    const recentBest = Math.max(0, ...pts.filter((p) => p.date >= recentFrom).map((p) => p.e1rm));
+    return {
+      name, days: pts.length, first: first.date, last: last.date,
+      sets: ls.reduce((a, l) => a + l.done_sets, 0),
+      volume: Math.round(pts.reduce((a, p) => a + p.volume, 0)),
+      bestKg: Math.max(...pts.map((p) => p.kg)), bestE1rm: best, bestReps: Math.max(...ls.map((l) => l.reps)), lastKg: last.kg, lastReps: last.reps,
+      changePct: pts.length > 1 && first.e1rm > 0 ? Math.round(((last.e1rm - first.e1rm) / first.e1rm) * 1000) / 10 : null,
+      rising: before.length > 0 && recentBest > Math.max(...before.map((p) => p.e1rm)),
+    };
+  }).sort((a, b) => b.last.localeCompare(a.last) || b.days - a.days);
+
+  const period = (from: string, to: string): Period => {
+    const ls = done.filter((l) => l.date >= from && l.date <= to);
+    return { days: new Set(ls.map((l) => l.date)).size, sets: ls.reduce((a, l) => a + l.done_sets, 0), volume: Math.round(ls.reduce((a, l) => a + l.done_sets * l.reps * l.weight_kg, 0)) };
+  };
+  const thisWeek = weekStart(today);
+  const weeks = Array.from({ length: weekCount }, (_, i) => {
+    const week = addDays(thisWeek, -7 * (weekCount - 1 - i));
+    return { week, ...period(week, addDays(week, 6)) };
+  });
+  return { exercises, weeks, last30: period(addDays(today, -29), today), prev30: period(addDays(today, -59), addDays(today, -30)) };
+}
+
+/** Schreibweise einer Übung vereinheitlichen: gleiche Übung mit anderer Groß-/Kleinschreibung oder Leerzeichen bekommt den bekannten Namen. */
+export function canonicalName(input: string, known: string[]): string {
+  const clean = input.trim().replace(/\s+/g, " ");
+  const key = clean.toLowerCase();
+  return known.find((k) => k.trim().replace(/\s+/g, " ").toLowerCase() === key) ?? clean;
+}
+
 // ---------- Challenges mit Freunden ----------
 
 export const CHALLENGE_METRICS = {

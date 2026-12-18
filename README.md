@@ -9,8 +9,8 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 - **Erholungs-Hinweis:** Schlaf, Ruhepuls (neu, im Vergleich zum eigenen Schnitt), HRV, Body Battery und Stress ergeben „harter Tag“, „lieber locker“ oder „Pause“
 - **Rekorde:** werden automatisch erkannt (längster Lauf, geschätzte Bestzeiten, Höhenmeter, schwerstes Gewicht pro Übung) und mit einer Mitteilung gefeiert
 - **Challenges mit Freunden:** gegeneinander oder mit gemeinsamem Ziel, nach Schritten, Einheiten, Kilometern, Höhenmetern oder Trainingszeit. Dazu Wochen-Serien, Wochen-Rangliste und Meilenstein-Abzeichen
-- **Fortschritt:** Diagramm pro Übung (Gewicht, geschätztes 1RM, Volumen), 1RM-Rechner, Körperwerte mit Verlauf, Übungsbibliothek, Aufwärm- und Dehnroutinen mit Timer, Verletzungs-Tagebuch (pausiert betroffene Übungen)
-- **Kraft-Log:** Pausen-Timer nach jedem Satz, Eintragen per Sprache, geschafftes Training im Feed teilen
+- **Statistik (Training → Statistik, auch von „Heute“):** Überblick mit den letzten 30 Tagen im Vergleich zum Vormonat, Volumen pro Woche und allen Übungen mit Bestwerten und Fortschritt in Prozent. Dazu Diagramm pro Übung (Gewicht, geschätztes 1RM, Volumen), 1RM-Rechner, Körperwerte mit Verlauf, Übungsbibliothek, Aufwärm- und Dehnroutinen mit Timer, Verletzungs-Tagebuch (pausiert betroffene Übungen)
+- **Kraft-Log:** einmal eingetragene Übungen merkt sich die App und bietet sie mit den Werten vom letzten Mal zum Antippen an (gleiche Übung in anderer Schreibweise wird zusammengeführt), Pausen-Timer nach jedem Satz, Eintragen per Sprache, geschafftes Training im Feed teilen
 - **Plan:** Plan-Generator aus Ziel und Trainingstagen, Uhrzeit und Dauer pro Einheit, Notizen und Fotos, Freunde zum gemeinsamen Training einladen
 - **Mitteilungen:** Erinnerung vor Einheiten, morgens Tagesüberblick, sonntags um 19 Uhr Wochenbericht mit Vorschau, Einladungen, Rekorde, Challenge-Ergebnisse
 - **Profil:** Ziele, Darstellung (dunkel, hell, wie Gerät, Akzentfarbe), Strava verbinden, Apple Health per Kurzbefehl oder Export-Datei, CSV-Export

@@ -3,7 +3,7 @@
 
 import type { Hono } from "hono";
 import {
-  CHALLENGE_METRICS, DEFAULT_DURATION, TIME_RE, beats, challengeScores, computeRecords, dayHint, exerciseProgress, fmtRecord,
+  CHALLENGE_METRICS, DEFAULT_DURATION, TIME_RE, beats, challengeScores, computeRecords, dayHint, exerciseProgress, fmtRecord, strengthStats,
   freeMinutes, fromMin, localParts, milestoneBadges, optimizeDay, sleepRhythm, toMin, weekStreak, yearReview,
   type Block, type ChallengeMetric, type Lift, type Prefer,
 } from "../shared/features";
@@ -388,6 +388,13 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
     if (!name) return c.json({ names: [], name: null, points: [] });
     const { results: lifts } = await db.prepare("SELECT name, date, weight_kg, reps, done_sets FROM exercises WHERE user_id = ? AND name = ? AND done_sets > 0 ORDER BY date").bind(me, name).all<Lift>();
     return c.json({ names, name, points: exerciseProgress(lifts) });
+  });
+
+  // Statistik über alle Übungen: Bestwerte, Entwicklung, Wochen-Volumen
+  app.get("/exercises/stats", async (c) => {
+    const { results: lifts } = await c.env.DB.prepare("SELECT name, date, weight_kg, reps, done_sets FROM exercises WHERE user_id = ? AND done_sets > 0 ORDER BY date")
+      .bind(c.get("user").id).all<Lift>();
+    return c.json(strengthStats(lifts, today()));
   });
 
   // ---------- Geschafftes Training im Feed teilen ----------
