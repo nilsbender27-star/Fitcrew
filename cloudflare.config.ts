@@ -35,6 +35,8 @@ export default defineConfig(({ mode }) => ({
         // Nach "cf d1 create" hier die echte ID eintragen
         id: "1e0eade6-9d7d-4863-b46b-827cc5eb4298",
       }),
+      // Tägliche Datensicherung der Datenbank (worker/backup.ts). R2 muss im Account einmal aktiviert sein.
+      BACKUP: bindings.r2({ name: "fitcrew-backup", jurisdiction: "eu" }),
     },
   },
 }));

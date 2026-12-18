@@ -5,7 +5,7 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 **Was drin ist**
 
 - **Heute:** Startseite mit Erholungs-Hinweis, Training des Tages, Schritten, Serie, nächstem Termin, Zielen, Wochenvorschau und neuen Rekorden der Crew
-- **Täglicher Check-in:** morgens fünf Fragen per Tippen (Energie, Schlafgefühl, Muskelkater mit Körperstelle, Stimmung, Stress, dazu „krank“, optional Gewicht und Notiz). Daraus und aus den Garmin-Werten entsteht die Ausgangslage für den Tag: gemeinsamer Score (Gefühl zählt 35 %), Hinweis hart, locker oder Pause, Trainingsbelastung der letzten 7 Tage im Vergleich zu sonst, was heute und morgen ansteht und was gestern offen blieb. Fließt auch in Tagesplaner, Plan und Morgen-Mitteilung ein
+- **Täglicher Check-in:** morgens fünf Fragen per Tippen (Energie, Schlafgefühl, Muskelkater mit Körperstelle, Stimmung, Stress, dazu „krank“, freiwillig Alkohol und Koffein vom Vortag, optional Gewicht und Notiz). Daraus und aus den Garmin-Werten entsteht die Ausgangslage für den Tag: gemeinsamer Score (Gefühl zählt 35 %), Hinweis hart, locker oder Pause, Trainingsbelastung der letzten 7 Tage im Vergleich zu sonst, was heute und morgen ansteht und was gestern offen blieb. Fließt auch in Tagesplaner, Plan und Morgen-Mitteilung ein. Unter „Verlauf“ stehen alle Check-ins mit Wochenschnitt und Mustern, z. B. „Nach weniger als 6,5 h Schlaf liegt deine Energie im Schnitt bei 2,0 statt 3,8“ (Schlaf, Alkohol, spätes Koffein, Stress, Training am Vortag, Wochentag; ab 14 Check-ins)
 - **Tagesplaner und Zeit-Optimierer (Kalender → Mein Tag):** Zeitachse mit Terminen und Einheiten, freie Fenster, Vorschläge für Einheiten ohne Uhrzeit (Lieblingszeit, Puffer um Termine, harte Einheiten nicht spät vor dem Schlafen, Schlafrhythmus aus Garmin), Wochen-Tipp und Laufwetter (Open-Meteo)
 - **Erholungs-Hinweis:** Schlaf, Ruhepuls (neu, im Vergleich zum eigenen Schnitt), HRV, Body Battery und Stress ergeben „harter Tag“, „lieber locker“ oder „Pause“
 - **Rekorde:** werden automatisch erkannt (längster Lauf, geschätzte Bestzeiten, Höhenmeter, schwerstes Gewicht pro Übung) und mit einer Mitteilung gefeiert
@@ -17,7 +17,7 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 - **Profil:** Ziele, Darstellung (dunkel, hell, wie Gerät, Akzentfarbe), Strava verbinden, Apple Health per Kurzbefehl oder Export-Datei, CSV-Export
 - **Feed:** Aktivitäten der Crew mit Streckenbild, Reaktionen (Kudos, Stark, Respekt), Kommentaren und einem Wochenrückblick
 - **Duelle:** Kilometer pro Woche, Höhenmeter pro Monat, Schlaf-Challenge, dazu Serien, Abzeichen und geschätzte Bestzeiten
-- **Kalender:** dein eigener Kalender und gemeinsame Kalender. Freunde sehen deine Termine nicht automatisch: Im eigenen Kalender sehen sie nur du und wen du zu einem Termin einlädst. Einen gemeinsamen Kalender legst du an („+ Gemeinsamer Kalender“) und lädst Leute gezielt ein (Freunde oder per Einladungscode). Sie bekommen eine Mitteilung und nehmen oben im Kalender mit „Let’s go“ an. Danach sehen alle Mitglieder alle Termine darin, im Monat und in „Mein Tag“ (dort stehen die Pläne der anderen dabei, blockieren aber nicht deine freie Zeit). Oben wählst du, was angezeigt wird: Alle, Mein Kalender oder ein gemeinsamer. Termine trägst du in „Monat“ oder „Mein Tag“ ein (auch per Tipp auf eine freie Lücke), lädst Leute zu einzelnen Terminen ein, sagst zu oder ab und übernimmst sie in den Handy-Kalender. Trainingseinheiten der anderen erscheinen in einem gemeinsamen Kalender, wenn sie dir ihren Plan zeigen.
+- **Kalender:** dein eigener Kalender und gemeinsame Kalender. Freunde sehen deine Termine nicht automatisch: Im eigenen Kalender sehen sie nur du und wen du zu einem Termin einlädst. Einen gemeinsamen Kalender legst du an („+ Gemeinsamer Kalender“) und lädst Leute gezielt ein (Freunde oder per Einladungscode). Sie bekommen eine Mitteilung und nehmen oben im Kalender mit „Let’s go“ an. Danach sehen alle Mitglieder alle Termine darin, im Monat und in „Mein Tag“ (dort stehen die Pläne der anderen dabei, blockieren aber nicht deine freie Zeit). Oben wählst du, was angezeigt wird: Alle, Mein Kalender oder ein gemeinsamer. Termine trägst du in „Monat“ oder „Mein Tag“ ein (auch per Tipp auf eine freie Lücke), lädst Leute zu einzelnen Terminen ein, sagst zu oder ab und übernimmst sie in den Handy-Kalender. Trainingseinheiten der anderen erscheinen in einem gemeinsamen Kalender, wenn sie dir ihren Plan zeigen. Termine können sich wiederholen (jede Woche, alle 2 Wochen, jeden Monat, mit oder ohne Ende); ändern, löschen und zusagen geht für einen Termin oder für „diesen und alle folgenden“. „Gemeinsame Zeit finden“ schlägt Zeiten in den nächsten 7 oder 14 Tagen vor, in denen du und die Gewählten frei seid (Termine, geplante Einheiten, Tageszeiten aus den Einstellungen), und lädt mit einem Tipp ein. Was die anderen vorhaben, sieht man dabei nicht.
 - **Plan:** feste Trainingspläne unter „Meine Pläne“ (Übungen mit Sätzen, Wiederholungen und Gewicht), die du mit einem Tipp startest oder in die Woche einplanst. Beim Start steht alles vorausgefüllt im Kraft-Log zum Abhaken, neue Gewichte merkt sich der Plan fürs nächste Mal, und sind alle Sätze geschafft, ist die Einheit in der Woche erledigt. Dazu eigene Einheiten pro Woche, Ziele (auch gemeinsam mit Freunden), ein Coach, der nach kurzen Nächten oder niedriger HRV harte Einheiten verschiebt, und ein Kraft-Log mit Sätzen, Wiederholungen und Gewicht
 - **Garmin:** Erholungs-Check aus Schlaf, HRV, Body Battery und Stress, außerdem Schlafphasen, 7 Nächte Schlafdauer und Wochenkilometer
 - **Freunde:** Einladungscode, Anfragen, und pro Freund legst du fest, was er sieht (Aktivitäten, Plan, Kraft, Garmin-Werte, Schlaf). Garmin-Werte und Schlaf sind am Anfang privat.
@@ -37,6 +37,8 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 | Erinnerungen | Cron Trigger alle 15 Minuten (`worker/features.ts`) |
 | Neue Features | `worker/features.ts`, `shared/features.ts`, `shared/library.ts` |
 | Login | Cloudflare Access vor der ganzen App (`worker/auth.ts`) |
+| Datensicherung | nachts nach R2, 30 Tage aufgehoben (`worker/backup.ts`, `scripts/restore-backup.mjs`) |
+| Terminreihen | `worker/series.ts`, `shared/series.ts`, gemeinsame Zeit in `shared/together.ts` |
 | Rechenlogik | Erholung, Coach, Serien, Abzeichen, Duelle (`shared/logic.ts`) |
 
 Dateien (.fit, .gpx) werden im Browser gelesen. Der Worker muss also nichts parsen und bleibt im Free-Plan unter der Grenze von 10 ms CPU pro Aufruf.
@@ -109,7 +111,8 @@ Du brauchst einen kostenlosen Cloudflare-Account.
    - Aus der App den **Application Audience (AUD) Tag** kopieren. In `cloudflare.config.ts` trägst du ihn bei `ACCESS_AUD` ein und bei `ACCESS_TEAM_DOMAIN` deine Team-Domain (`<team>.cloudflareaccess.com`). Danach `npm run deploy` wiederholen.
 7. **Push-Mitteilungen einrichten (optional):** `npm run push:keys` ausführen und die beiden Werte als Secrets setzen:
    `npx cf workers secrets update VAPID_PUBLIC_KEY --worker fitcrew --text "<Wert>"` und genauso `VAPID_PRIVATE_KEY`. Auch diese Werte danach nicht mehr ändern, sonst muss jeder die Mitteilungen neu einschalten.
-8. Auf dem Handy die Adresse öffnen und über „Zum Home-Bildschirm“ wie eine App ablegen (siehe unten).
+8. **Datensicherung einrichten:** R2 einmal im Dashboard aktivieren (Storage & databases → R2 → Overview, braucht ein hinterlegtes Zahlungsmittel, bis 10 GB kostenlos). Dann den Bucket anlegen: `npx cf r2 buckets create --name fitcrew-backup --cf-r2-jurisdiction eu` (falls `npm run deploy` ihn nicht selbst anlegt). Siehe Abschnitt „Datensicherung“.
+9. Auf dem Handy die Adresse öffnen und über „Zum Home-Bildschirm“ wie eine App ablegen (siehe unten).
 
 ## Als App auf dem iPhone
 
@@ -128,6 +131,21 @@ Ohne `ACCESS_AUD` lässt der Worker in Produktion niemanden rein.
 
 Einen neuen Freund lädst du so ein: Erst seine E-Mail in der Access-Regel freigeben, dann schickst du ihm deinen Einladungscode unter Crew → Freunde.
 
+## Datensicherung
+
+Zwei Ebenen:
+
+- **Time Travel von D1** ist immer an: Die Datenbank lässt sich auf jede Minute der letzten 7 Tage zurücksetzen (Free-Plan, 30 Tage mit Workers Paid). Hilft bei einem Fehler, den man schnell bemerkt: `npx cf d1 time-travel restore <D1-ID> --timestamp 2026-12-18T08:00:00Z`.
+- **Tägliche Kopie in R2** (`worker/backup.ts`): Ab 1 Uhr UTC sichert der 15-Minuten-Cron die ganze Datenbank in kleinen Schritten (damit jeder Aufruf unter 10 ms CPU bleibt) und legt sie als `backups/fitcrew-<Datum>.sql` im Bucket `fitcrew-backup` ab. Aufgehoben werden 30 Tage. Diese Kopie bleibt auch, wenn die Datenbank selbst gelöscht wird. Den Stand zeigt die App unter Profil → Daten exportieren. Ohne R2-Bucket läuft die App normal weiter, es wird nur nicht gesichert.
+
+Wiederherstellen aus R2:
+
+1. Datei holen: im Dashboard unter R2 → fitcrew-backup → `backups/` herunterladen, oder `npx cf r2 objects get backups/fitcrew-2026-12-18.sql --bucket-name fitcrew-backup --cf-r2-jurisdiction eu > backup.sql`.
+2. Prüfen: `node scripts/restore-backup.mjs backup.sql --check` spielt sie lokal in eine leere Datenbank.
+3. Neue, leere D1-Datenbank anlegen: `npx cf d1 create --name fitcrew-restore --jurisdiction eu`.
+4. Einspielen: `node scripts/restore-backup.mjs backup.sql <neue D1-ID>`.
+5. Die neue ID in `cloudflare.config.ts` bei `DB` eintragen und `npm run deploy`. Die Tabelle `d1_migrations` ist mitgesichert, spätere Migrationen laufen also normal weiter.
+
 ## Kosten (Free-Plan, Stand Dezember 2026)
 
-Workers: 100.000 Anfragen am Tag, 10 ms CPU pro Aufruf. D1: 5 GB Speicher, 5 Mio. gelesene und 100.000 geschriebene Zeilen am Tag. Für drei Leute ist das weit mehr als genug.
+Workers: 100.000 Anfragen am Tag, 10 ms CPU pro Aufruf. D1: 5 GB Speicher, 5 Mio. gelesene und 100.000 geschriebene Zeilen am Tag. R2 (für die Datensicherung): 10 GB Speicher und 1 Mio. Schreibvorgänge im Monat frei. Für drei Leute ist das weit mehr als genug.

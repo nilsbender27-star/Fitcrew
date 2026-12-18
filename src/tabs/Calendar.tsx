@@ -5,6 +5,7 @@ import { Loading, TYPE_LABEL, todayIso, useLoad } from "../util";
 import { CalendarBar, useCalendars, type Calendars } from "./CalendarShare";
 import { addDays, weekStart } from "../../shared/logic";
 import DayPlanner from "./DayPlanner";
+import { Sheet } from "../ui";
 
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const fromMin = (m: number) => `${String(Math.floor(Math.min(m, 1439) / 60)).padStart(2, "0")}:${String(Math.min(m, 1439) % 60).padStart(2, "0")}`;
@@ -15,7 +16,10 @@ export type Item = {
   title: string; kind: string; mine: boolean; busy: boolean;
   place?: string | null; note?: string | null; calendarId?: number | null; calendarName?: string | null; myStatus?: Status | null; canJoin?: boolean;
   participants?: { id: number; name: string; status: Status }[]; others?: number; done?: boolean;
+  seriesId?: number | null; repeat?: Repeat | null; repeatUntil?: string | null;
 };
+type Repeat = "weekly" | "biweekly" | "monthly";
+const REPEAT_LABEL: Record<Repeat, string> = { weekly: "jede Woche", biweekly: "alle 2 Wochen", monthly: "jeden Monat" };
 type Person = { id: number; name: string; me: boolean };
 type CalData = { from: string; to: string; people: Person[]; items: Item[] };
 type Notify = (m: string) => void;
@@ -50,6 +54,7 @@ export default function Calendar(props: TabProps) {
         <button className={view === "month" ? "on" : ""} onClick={() => pick("month")}>Monat</button>
       </div>
       <CalendarBar cals={cals} notify={props.notify} />
+      <Together calendars={cals.data} cal={cals.cal} notify={props.notify} />
       {view === "day" ? <DayPlanner notify={props.notify} cal={cals.cal} calendars={cals.data} /> : <CalendarMonth {...props} cal={cals.cal} calendars={cals.data} />}
     </>
   );
@@ -132,7 +137,7 @@ function ItemCard({ i, color, notify, reload, onEdit }: { i: Item; color: string
       <div className="between">
         <div className="grow">
           <div className="small muted">
-            {[i.type === "session" ? null : timeText(i), i.busy ? null : TYPE_LABEL[i.kind] ?? "Termin", i.mine ? null : i.owner, i.type === "session" ? "aus dem Plan" : null, i.calendarName ? `📅 ${i.calendarName}` : null].filter(Boolean).join(" · ")}
+            {[i.type === "session" ? null : timeText(i), i.busy ? null : TYPE_LABEL[i.kind] ?? "Termin", i.mine ? null : i.owner, i.type === "session" ? "aus dem Plan" : null, i.calendarName ? `📅 ${i.calendarName}` : null, i.repeat ? `🔁 ${REPEAT_LABEL[i.repeat]}${i.repeatUntil ? ` bis ${dayLabel(i.repeatUntil, { day: "numeric", month: "numeric" })}` : ""}` : null].filter(Boolean).join(" · ")}
           </div>
           <div style={{ fontWeight: 600, fontSize: 15, opacity: i.busy ? 0.7 : 1 }}>{i.title}{i.done ? " ✓" : ""}</div>
         </div>
@@ -157,6 +162,11 @@ function ItemCard({ i, color, notify, reload, onEdit }: { i: Item; color: string
           {i.canJoin && i.myStatus !== "yes" && (
             <button className="btn small" onClick={() => attempt(() => api(`/meetups/${i.id}/join`, { body: {} }), notify, reload, "Du bist dabei")}>
               {i.myStatus === "invited" ? "Zusagen" : "Bin dabei"}
+            </button>
+          )}
+          {i.canJoin && i.seriesId && (
+            <button className="btn ghost small" onClick={() => attempt(() => api(`/meetups/${i.id}/join?scope=following`, { body: {} }), notify, reload, "Du bist bei allen folgenden dabei")}>
+              Für alle folgenden zusagen
             </button>
           )}
           {!i.mine && (i.myStatus === "yes" || i.myStatus === "invited") && (
@@ -185,7 +195,15 @@ export function QuickAddEvent({ date, notify, onDone, label = "+ Termin" }: { da
 }
 
 /** Termin oder Trainingseinheit löschen, nach Rückfrage. */
-export function deleteItem(i: { type: "event" | "session"; id: number; title: string; participants?: unknown[] }, notify: Notify, after: () => void) {
+export function deleteItem(i: { type: "event" | "session"; id: number; title: string; participants?: unknown[]; seriesId?: number | null }, notify: Notify, after: () => void) {
+  if (i.type === "event" && i.seriesId) {
+    // Wiederkehrender Termin: erst fragen, ob die ganze restliche Reihe weg soll
+    if (confirm(`„${i.title}“ wiederholt sich.\n\nDiesen und alle folgenden Termine löschen?\n(Abbrechen: nur diesen einen)`))
+      attempt(() => api(`/meetups/${i.id}?scope=following`, { method: "DELETE" }), notify, after, "Termin und alle folgenden gelöscht");
+    else if (confirm(`Nur diesen einen Termin „${i.title}“ löschen?`))
+      attempt(() => api(`/meetups/${i.id}`, { method: "DELETE" }), notify, after, "Termin gelöscht");
+    return;
+  }
   if (i.type === "event") {
     const others = (i.participants?.length ?? 1) > 1;
     if (confirm(others ? `„${i.title}“ löschen? Er verschwindet auch bei allen Eingeladenen.` : `„${i.title}“ löschen?`))
@@ -231,8 +249,9 @@ export function SessionForm({ s, notify, onDone }: {
   );
 }
 
-export function EventForm({ date, time, edit, cal, calendars, notify, onDone }: {
+export function EventForm({ date, time, edit, cal, calendars, notify, onDone, preset }: {
   date: string; time?: { start: string; end: string }; edit?: Item; cal: string; calendars: Calendars | null; notify: Notify; onDone: (changed: boolean) => void;
+  preset?: { kind: string; title: string; inviteIds: number[] };
 }) {
   const shared = calendars?.calendars ?? [];
   // Einladen kann ich Freunde und alle aus meinen gemeinsamen Kalendern
@@ -245,13 +264,16 @@ export function EventForm({ date, time, edit, cal, calendars, notify, onDone }: 
     allDay: edit ? !edit.start : false,
     time: edit?.start ?? time?.start ?? "18:00",
     endTime: edit?.end ?? time?.end ?? "19:00",
-    kind: edit?.kind ?? "appointment",
-    title: edit?.title ?? "",
+    kind: edit?.kind ?? preset?.kind ?? "appointment",
+    title: edit?.title ?? preset?.title ?? "",
     place: edit?.place ?? "",
     note: edit?.note ?? "",
     calendarId: edit ? (edit.calendarId ? String(edit.calendarId) : "me") : shared.some((c) => String(c.id) === cal) ? cal : "me",
+    repeat: (edit?.repeat ?? "none") as Repeat | "none",
+    repeatUntil: edit?.repeatUntil ?? "",
+    scope: (edit?.seriesId ? "following" : "one") as "one" | "following",
   });
-  const [invite, setInvite] = useState<number[]>(edit?.participants?.filter((p) => p.id !== edit.ownerId && p.status === "invited").map((p) => p.id) ?? []);
+  const [invite, setInvite] = useState<number[]>(edit?.participants?.filter((p) => p.id !== edit.ownerId && p.status === "invited").map((p) => p.id) ?? preset?.inviteIds ?? []);
   const set = (k: "date" | "time" | "endTime" | "title" | "place" | "note") => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -259,10 +281,15 @@ export function EventForm({ date, time, edit, cal, calendars, notify, onDone }: 
       date: f.date, time: f.allDay ? null : f.time || null, endTime: f.allDay ? null : f.endTime || null, kind: f.kind,
       title: f.title.trim() || (TRAINING.has(f.kind) ? `${TYPE_LABEL[f.kind]} zusammen` : TYPE_LABEL[f.kind] ?? "Termin"),
       place: f.place, note: f.note, calendarId: f.calendarId === "me" ? null : Number(f.calendarId), inviteIds: invite,
+      ...(!edit && f.repeat !== "none" ? { repeat: f.repeat, repeatUntil: f.repeatUntil || null } : {}),
+      ...(edit?.seriesId ? { scope: f.scope, ...(f.scope === "following" ? { repeatUntil: f.repeatUntil || null } : {}) } : {}),
     };
     await attempt(
       () => (edit ? api(`/meetups/${edit.id}`, { method: "PATCH", body: payload }) : api("/meetups", { body: payload })),
-      notify, () => onDone(true), edit ? "Termin geändert" : invite.length ? "Termin angelegt, Einladungen sind raus" : "Termin angelegt",
+      notify, () => onDone(true),
+      edit ? (edit.seriesId && f.scope === "following" ? "Termin und alle folgenden geändert" : "Termin geändert")
+        : f.repeat !== "none" ? `Termine ${REPEAT_LABEL[f.repeat]} angelegt${invite.length ? ", Einladungen sind raus" : ""}`
+        : invite.length ? "Termin angelegt, Einladungen sind raus" : "Termin angelegt",
     );
   };
   return (
@@ -288,6 +315,30 @@ export function EventForm({ date, time, edit, cal, calendars, notify, onDone }: 
           <label className="field">Von<input className="input" type="time" required value={f.time} onChange={set("time")} /></label>
           <label className="field">Bis<input className="input" type="time" value={f.endTime} onChange={set("endTime")} /></label>
         </div>
+      )}
+      {!edit && (
+        <div className="grid2">
+          <label className="field">Wiederholen
+            <select className="input" value={f.repeat} onChange={(e) => setF({ ...f, repeat: e.target.value as Repeat | "none" })}>
+              <option value="none">Nie</option>
+              <option value="weekly">Jede Woche</option>
+              <option value="biweekly">Alle 2 Wochen</option>
+              <option value="monthly">Jeden Monat</option>
+            </select>
+          </label>
+          {f.repeat !== "none" && <label className="field">Bis (optional)<input className="input" type="date" min={f.date} value={f.repeatUntil} onChange={(e) => setF({ ...f, repeatUntil: e.target.value })} /></label>}
+        </div>
+      )}
+      {edit?.seriesId && (
+        <>
+          <div className="seg" role="radiogroup" aria-label="Was ändern?">
+            <button type="button" role="radio" aria-checked={f.scope === "one"} className={f.scope === "one" ? "on" : ""} onClick={() => setF({ ...f, scope: "one" })}>Nur diesen</button>
+            <button type="button" role="radio" aria-checked={f.scope === "following"} className={f.scope === "following" ? "on" : ""} onClick={() => setF({ ...f, scope: "following" })}>Diesen und alle folgenden</button>
+          </div>
+          {f.scope === "following" && (
+            <label className="field">Reihe endet am (leer = ohne Ende)<input className="input" type="date" min={f.date} value={f.repeatUntil} onChange={(e) => setF({ ...f, repeatUntil: e.target.value })} /></label>
+          )}
+        </>
       )}
       <label className="field">Ort<input className="input" value={f.place} onChange={set("place")} placeholder="optional" maxLength={120} /></label>
       <label className="field">Notiz<input className="input" value={f.note} onChange={set("note")} placeholder="optional" maxLength={300} /></label>
@@ -328,7 +379,9 @@ function downloadIcs(i: Item) {
   const people = i.participants?.filter((p) => p.status === "yes").map((p) => p.name) ?? [];
   const ics = [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//FitCrew//DE", "BEGIN:VEVENT",
-    `UID:fitcrew-meetup-${i.id}@${location.host}`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`, ...when,
+    `UID:fitcrew-${i.seriesId ? `series-${i.seriesId}-${i.date}` : `meetup-${i.id}`}@${location.host}`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`, ...when,
+    // Reihe: ab diesem Termin mit Wiederholung, so landen alle folgenden im Handy-Kalender
+    ...(i.repeat ? [`RRULE:FREQ=${i.repeat === "monthly" ? "MONTHLY" : "WEEKLY"}${i.repeat === "biweekly" ? ";INTERVAL=2" : ""}${i.repeatUntil ? `;UNTIL=${i.repeatUntil.replace(/-/g, "")}T235959` : ""}`] : []),
     `SUMMARY:${esc(i.title)}`,
     ...(i.place ? [`LOCATION:${esc(i.place)}`] : []),
     `DESCRIPTION:${esc([i.note, people.length > 1 ? `Mit ${people.join(", ")}` : null, location.origin + "/#cal"].filter(Boolean).join("\n"))}`,
@@ -339,4 +392,76 @@ function downloadIcs(i: Item) {
   a.download = `fitcrew-${i.date}.ics`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+type TogetherData = { from: string; to: string; duration: number; with: { id: number; name: string }[]; slots: { date: string; start: string; end: string; freeUntil: string; reason: string }[] };
+
+/** Gemeinsame Einheit vorschlagen: freie Zeit finden, in der ich und Freunde können, und direkt einladen. */
+function Together({ calendars, cal, notify }: { calendars: Calendars | null; cal: string; notify: Notify }) {
+  const [open, setOpen] = useState(false);
+  const people = [...new Map([
+    ...(calendars?.friends ?? []).map((p) => [p.id, p] as const),
+    ...(calendars?.calendars ?? []).flatMap((c) => c.members.filter((m) => !m.me && m.status === "member")).map((m) => [m.id, { id: m.id, name: m.name }] as const),
+  ]).values()];
+  const [who, setWho] = useState<number[]>([]);
+  const [duration, setDuration] = useState(60);
+  const [days, setDays] = useState(7);
+  const [kind, setKind] = useState("run");
+  const [slot, setSlot] = useState<{ date: string; start: string; end: string } | null>(null);
+  const { data, error } = useLoad<TogetherData>(open && who.length ? `/together?with=${who.join(",")}&duration=${duration}&days=${days}` : null);
+  if (!people.length) return null;
+  const close = () => (setOpen(false), setSlot(null));
+  return (
+    <>
+      <button className="btn ghost" onClick={() => (setOpen(true), who.length === 0 && people.length === 1 && setWho([people[0].id]))}>🤝 Gemeinsame Zeit finden</button>
+      {open && (
+        <Sheet title="Gemeinsame Einheit" onClose={close}>
+          {slot ? (
+            <EventForm date={slot.date} time={{ start: slot.start, end: slot.end }} cal={cal} calendars={calendars} notify={notify}
+              preset={{ kind, title: `${TYPE_LABEL[kind] ?? "Training"} zusammen`, inviteIds: who }}
+              onDone={(changed) => (changed ? close() : setSlot(null))} />
+          ) : (
+            <>
+              <div className="label">Mit wem?</div>
+              <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                {people.map((p) => (
+                  <button key={p.id} className={"pill" + (who.includes(p.id) ? " on" : "")} aria-pressed={who.includes(p.id)}
+                    onClick={() => setWho(who.includes(p.id) ? who.filter((x) => x !== p.id) : [...who, p.id])}>{p.name}</button>
+                ))}
+              </div>
+              <div className="grid2">
+                <label className="field">Was?
+                  <select className="input" value={kind} onChange={(e) => setKind(e.target.value)}>
+                    {[...TRAINING].map((k) => <option key={k} value={k}>{TYPE_LABEL[k] ?? k}</option>)}
+                  </select>
+                </label>
+                <label className="field">Dauer
+                  <select className="input" value={duration} onChange={(e) => setDuration(Number(e.target.value))}>
+                    {[30, 45, 60, 90, 120].map((m) => <option key={m} value={m}>{m} Minuten</option>)}
+                  </select>
+                </label>
+              </div>
+              <div className="seg">
+                {[7, 14].map((d) => <button key={d} className={days === d ? "on" : ""} onClick={() => setDays(d)}>{d === 7 ? "Diese Woche" : "2 Wochen"}</button>)}
+              </div>
+              {who.length === 0 && <div className="small muted">Wähle, mit wem du trainieren willst.</div>}
+              {who.length > 0 && !data && <Loading error={error} />}
+              {who.length > 0 && data && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  {data.slots.length === 0 && <div className="empty">In diesem Zeitraum gibt es kein gemeinsames Fenster mit {duration} Minuten. Probier es mit kürzerer Dauer oder 2 Wochen.</div>}
+                  {data.slots.map((x) => (
+                    <button key={x.date + x.start} className="card item" style={{ textAlign: "left", gap: 2, padding: "10px 12px", cursor: "pointer" }} onClick={() => setSlot(x)}>
+                      <div style={{ fontWeight: 600 }}>{dayLabel(x.date, { weekday: "long", day: "numeric", month: "numeric" })}, {x.start}–{x.end}</div>
+                      <div className="small muted">{x.reason.replace(/^\w+: /, "")} · frei bis {x.freeUntil}</div>
+                    </button>
+                  ))}
+                  {data.slots.length > 0 && <div className="small muted">Tippen zum Einladen. Berücksichtigt Termine, geplante Einheiten und die Tageszeiten aus den Einstellungen von allen. Was die anderen vorhaben, siehst du dabei nicht.</div>}
+                </div>
+              )}
+            </>
+          )}
+        </Sheet>
+      )}
+    </>
+  );
 }

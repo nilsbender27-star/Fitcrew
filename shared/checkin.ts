@@ -14,7 +14,18 @@ export type Checkin = {
   sick: boolean | number;
   sore_areas: string[];
   note?: string | null;
+  alcohol?: number | null;       // Getränke gestern: 0, 1, 2, 3 (= 3 oder mehr), null = nicht angegeben
+  caffeine?: number | null;      // Tassen Kaffee/Energy gestern: 0 bis 4 (= 4 oder mehr)
+  caffeine_late?: boolean | number | null; // gestern nach 14 Uhr noch Koffein
 };
+
+/** Auswahl für Alkohol und Koffein im Check-in (freiwillig). */
+export const ALCOHOL_OPTIONS = [
+  { value: 0, label: "keinen" }, { value: 1, label: "1 Glas" }, { value: 2, label: "2" }, { value: 3, label: "3+" },
+] as const;
+export const CAFFEINE_OPTIONS = [
+  { value: 0, label: "keins" }, { value: 1, label: "1" }, { value: 2, label: "2" }, { value: 3, label: "3" }, { value: 4, label: "4+" },
+] as const;
 
 export const CHECKIN_QUESTIONS = [
   { key: "energy", label: "Energie", low: "leer", high: "voller Energie", emoji: ["😩", "😕", "😐", "🙂", "⚡"] },
@@ -76,7 +87,7 @@ export function checkinHint(r: Recovery, ci: Checkin | null, sessions: HintSessi
       text: (open.length ? `„${open[0].title}“ fällt heute besser aus. ` : "") + "Mit Infekt zu trainieren verlängert ihn oft. Viel trinken, schlafen, morgen neu einchecken.",
     };
   }
-  const base = dayHint(r, sessions);
+  const base = withDrinks(dayHint(r, sessions), ci);
   if (!ci || ci.soreness < 4) return base;
   const areas = ci.sore_areas ?? [];
   const legs = areas.some((a) => /bein|po|hüfte|waden/i.test(a));
@@ -91,6 +102,17 @@ export function checkinHint(r: Recovery, ci: Checkin | null, sessions: HintSessi
     ? ` Starker Muskelkater${where}: bei „${hit.title}“ diese Muskeln heute schonen oder die Einheit leichter machen.`
     : ` Starker Muskelkater${where}: lockere Bewegung hilft, schwere Sätze für diese Muskeln lieber erst in ein, zwei Tagen.`;
   return { ...base, tone: base.tone === "hard" ? "easy" : base.tone, title: base.tone === "hard" ? "Heute lieber locker" : base.title, text: base.text + sore };
+}
+
+/** Hinweis zu Alkohol und spätem Koffein vom Vortag, nur wenn es eine Rolle spielt. */
+function withDrinks(h: DayHint, ci: Checkin | null): DayHint {
+  if (!ci) return h;
+  const notes: string[] = [];
+  if ((ci.alcohol ?? 0) >= 2) notes.push("Alkohol gestern drückt meist Schlafqualität und HRV, intensive Einheiten fühlen sich heute oft schwerer an. Viel trinken.");
+  if (ci.caffeine_late && ci.sleep_feel <= 2) notes.push("Koffein am Nachmittag kann den Schlaf stören. Heute lieber vor 14 Uhr die letzte Tasse.");
+  if (!notes.length) return h;
+  const hard = h.tone === "hard" && (ci.alcohol ?? 0) >= 3;
+  return { ...h, tone: hard ? "easy" : h.tone, title: hard ? "Heute lieber locker" : h.title, text: `${h.text} ${notes.join(" ")}` };
 }
 
 // ---------- Trainingsbelastung ----------
@@ -133,4 +155,126 @@ export function agenda(
     ...events.map((e) => ({ id: e.id, time: e.time, title: e.title, kind: e.kind, type: "event" as const, done: false })),
     ...sessions.filter((s) => s.kind !== "rest").map((s) => ({ id: s.id, time: s.time, title: s.title, kind: s.kind, type: "session" as const, done: !!s.done })),
   ].sort((a, b) => (a.time ?? "99:99").localeCompare(b.time ?? "99:99"));
+}
+
+// ---------- Verlauf und Muster ----------
+
+/** Ein Tag im Verlauf: Check-in, Werte der Uhr und Training am Vortag. */
+export type HistoryDay = {
+  date: string;
+  energy: number; sleep_feel: number; soreness: number; mood: number; stress: number; sick: boolean;
+  alcohol: number | null; caffeine: number | null; caffeine_late: boolean | null;
+  sleep_s: number | null; sleep_score: number | null; hrv: number | null; resting_hr: number | null;
+  train_prev_min: number; // Trainingsminuten am Vortag
+};
+
+export type Pattern = { id: string; text: string; strength: number; n: number; tone: "good" | "bad" };
+
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+const de1 = (v: number) => v.toLocaleString("de-DE", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+const WEEKDAY = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+
+/** Kleinste Gruppengröße, damit ein Muster gezeigt wird. */
+export const MIN_GROUP = 3;
+
+type Target = { key: string; label: string; unit: string; get: (d: HistoryDay) => number | null; minDiff: number; higherIsBetter: boolean; fmt: (v: number) => string };
+const T = {
+  energy: { key: "energy", label: "deine Energie", unit: "", get: (d) => d.energy, minDiff: 0.7, higherIsBetter: true, fmt: de1 },
+  mood: { key: "mood", label: "deine Stimmung", unit: "", get: (d) => d.mood, minDiff: 0.7, higherIsBetter: true, fmt: de1 },
+  sleep_feel: { key: "sleep_feel", label: "dein Schlafgefühl", unit: "", get: (d) => d.sleep_feel, minDiff: 0.7, higherIsBetter: true, fmt: de1 },
+  soreness: { key: "soreness", label: "dein Muskelkater", unit: "", get: (d) => d.soreness, minDiff: 0.7, higherIsBetter: false, fmt: de1 },
+  hrv: { key: "hrv", label: "deine HRV", unit: " ms", get: (d) => d.hrv, minDiff: 5, higherIsBetter: true, fmt: (v) => String(Math.round(v)) },
+  sleep_score: { key: "sleep_score", label: "dein Schlaf-Score", unit: "", get: (d) => d.sleep_score, minDiff: 6, higherIsBetter: true, fmt: (v) => String(Math.round(v)) },
+} satisfies Record<string, Target>;
+
+/**
+ * Sucht einfache Zusammenhänge im Verlauf, z. B. „nach wenig Schlaf ist die Energie niedriger“.
+ * Verglichen werden Tage mit und ohne Bedingung. Gezeigt wird ein Muster nur, wenn beide Gruppen
+ * mindestens MIN_GROUP Tage haben und der Unterschied spürbar ist. Das ist kein Beweis für Ursache
+ * und Wirkung, nur ein Hinweis, worauf man achten kann.
+ */
+export function checkinPatterns(days: HistoryDay[]): Pattern[] {
+  const out: Pattern[] = [];
+  const compare = (id: string, when: string, cond: (d: HistoryDay) => boolean | null, t: Target) => {
+    const yes: number[] = [];
+    const no: number[] = [];
+    for (const d of days) {
+      const c = cond(d);
+      const v = t.get(d);
+      if (c == null || v == null) continue;
+      (c ? yes : no).push(v);
+    }
+    if (yes.length < MIN_GROUP || no.length < MIN_GROUP) return;
+    const a = mean(yes), b = mean(no);
+    const diff = a - b;
+    if (Math.abs(diff) < t.minDiff) return;
+    const worse = t.higherIsBetter ? diff < 0 : diff > 0;
+    out.push({
+      id: `${id}-${t.key}`,
+      text: `${when} liegt ${t.label} im Schnitt bei ${t.fmt(a)}${t.unit} statt ${t.fmt(b)}${t.unit} (${yes.length} von ${yes.length + no.length} Tagen).`,
+      strength: Math.abs(diff) / t.minDiff,
+      n: yes.length,
+      tone: worse ? "bad" : "good",
+    });
+  };
+  const has = <K extends keyof HistoryDay>(k: K) => (d: HistoryDay) => d[k] != null;
+  const shortSleep = (d: HistoryDay) => (d.sleep_s == null ? null : d.sleep_s < 6.5 * 3600);
+  const longSleep = (d: HistoryDay) => (d.sleep_s == null ? null : d.sleep_s >= 7.5 * 3600);
+
+  compare("short-sleep", "Nach weniger als 6,5 h Schlaf", shortSleep, T.energy);
+  compare("short-sleep", "Nach weniger als 6,5 h Schlaf", shortSleep, T.mood);
+  compare("long-sleep", "Nach 7,5 h Schlaf oder mehr", longSleep, T.energy);
+  compare("bad-sleep-feel", "Wenn du dich schlecht ausgeschlafen fühlst (1 oder 2),", (d) => d.sleep_feel <= 2, T.energy);
+  compare("alcohol", "Nach 2 oder mehr Gläsern Alkohol", (d) => (has("alcohol")(d) ? d.alcohol! >= 2 : null), T.hrv);
+  compare("alcohol", "Nach 2 oder mehr Gläsern Alkohol", (d) => (has("alcohol")(d) ? d.alcohol! >= 2 : null), T.sleep_score);
+  compare("alcohol", "Nach 2 oder mehr Gläsern Alkohol", (d) => (has("alcohol")(d) ? d.alcohol! >= 2 : null), T.energy);
+  compare("caffeine-late", "Nach Koffein am Nachmittag", (d) => d.caffeine_late, T.sleep_feel);
+  compare("caffeine-late", "Nach Koffein am Nachmittag", (d) => d.caffeine_late, T.sleep_score);
+  compare("caffeine-many", "Nach 3 oder mehr Tassen Koffein", (d) => (has("caffeine")(d) ? d.caffeine! >= 3 : null), T.sleep_feel);
+  compare("stress", "An stressigen Tagen (4 oder 5)", (d) => d.stress >= 4, T.energy);
+  compare("stress", "An stressigen Tagen (4 oder 5)", (d) => d.stress >= 4, T.mood);
+  compare("hard-yesterday", "Nach 60 Minuten Training oder mehr am Vortag", (d) => d.train_prev_min >= 60, T.soreness);
+  compare("hard-yesterday", "Nach 60 Minuten Training oder mehr am Vortag", (d) => d.train_prev_min >= 60, T.energy);
+  compare("rest-yesterday", "Nach einem Tag ohne Training", (d) => d.train_prev_min === 0, T.energy);
+
+  // Wochentag mit der niedrigsten Energie, wenn er klar heraussticht
+  const byDay = new Map<number, number[]>();
+  for (const d of days) {
+    const wd = new Date(d.date + "T12:00:00Z").getUTCDay();
+    byDay.set(wd, [...(byDay.get(wd) ?? []), d.energy]);
+  }
+  const ok = [...byDay.entries()].filter(([, v]) => v.length >= MIN_GROUP);
+  if (ok.length >= 4) {
+    const [wd, vals] = ok.sort((x, y) => mean(x[1]) - mean(y[1]))[0];
+    const rest = days.filter((d) => new Date(d.date + "T12:00:00Z").getUTCDay() !== wd).map((d) => d.energy);
+    if (rest.length >= MIN_GROUP && mean(rest) - mean(vals) >= 0.7) {
+      out.push({
+        id: "weekday-energy",
+        text: `${WEEKDAY[wd]}s ist deine Energie am niedrigsten: im Schnitt ${de1(mean(vals))} statt ${de1(mean(rest))}.`,
+        strength: (mean(rest) - mean(vals)) / 0.7,
+        n: vals.length,
+        tone: "bad",
+      });
+    }
+  }
+  // Pro Auslöser nur das stärkste Muster, die stärksten zuerst
+  const best = new Map<string, Pattern>();
+  for (const p of out) {
+    const k = p.id.replace(/-[a-z_]+$/, "");
+    if (!best.has(k) || best.get(k)!.strength < p.strength) best.set(k, p);
+  }
+  return [...best.values()].sort((a, b) => b.strength - a.strength).slice(0, 6);
+}
+
+/** Durchschnitt der Check-in-Werte pro Woche, für das Diagramm im Verlauf. */
+export function weeklyAverages(days: Pick<HistoryDay, "date" | "energy" | "mood" | "sleep_feel" | "stress">[], weekStartOf: (d: string) => string) {
+  const m = new Map<string, typeof days>();
+  for (const d of days) m.set(weekStartOf(d.date), [...(m.get(weekStartOf(d.date)) ?? []), d]);
+  return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([week, xs]) => ({
+    week, n: xs.length,
+    energy: Math.round(mean(xs.map((x) => x.energy)) * 10) / 10,
+    mood: Math.round(mean(xs.map((x) => x.mood)) * 10) / 10,
+    sleep_feel: Math.round(mean(xs.map((x) => x.sleep_feel)) * 10) / 10,
+    stress: Math.round(mean(xs.map((x) => x.stress)) * 10) / 10,
+  }));
 }

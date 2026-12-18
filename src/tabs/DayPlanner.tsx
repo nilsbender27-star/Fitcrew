@@ -8,7 +8,7 @@ import type { Calendars } from "./CalendarShare";
 import { askLocation, forgetLocation, runWeather, savedLocation, searchPlace, type RunWeather } from "../weather";
 
 type Session = { id: number; date: string; kind: string; title: string; detail: string | null; done: number; time: string | null; duration_min: number };
-type Event = { id: number; date: string; time: string | null; end_time: string | null; kind: string; title: string; place: string | null; mine: boolean };
+type Event = { id: number; date: string; time: string | null; end_time: string | null; kind: string; title: string; place: string | null; mine: boolean; series_id?: number | null };
 type Sugg = { sessionId: number; start: string | null; end: string | null; reason: string };
 export type DayData = {
   date: string; today: string; now: string | null;
@@ -74,7 +74,7 @@ export default function DayPlanner({ notify, cal = "all", calendars = null }: { 
       <button className="linkbtn small muted" onClick={onDelete}>Löschen</button>
     </div>
   );
-  const evActions = (e: Event) => e.mine ? actions(() => editEvent(e.id), () => deleteItem({ type: "event", id: e.id, title: e.title, participants: [] }, notify, reload)) : null;
+  const evActions = (e: Event) => e.mine ? actions(() => editEvent(e.id), () => deleteItem({ type: "event", id: e.id, title: e.title, participants: [], seriesId: e.series_id }, notify, reload)) : null;
   const sesActions = (s: Session) => actions(() => (setForm(null), setEdit({ session: s })), () => deleteItem({ type: "session", id: s.id, title: s.title }, notify, reload));
   const sugg = data.suggestions.filter((s) => s.start);
   const planned = sugg.map((s) => ({ s, session: data.sessions.find((x) => x.id === s.sessionId)! })).filter((x) => x.session);
