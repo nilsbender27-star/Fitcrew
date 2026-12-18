@@ -3,7 +3,7 @@ import { api } from "../api";
 import { Loading, TYPE_LABEL, useLoad } from "../util";
 import { addDays } from "../../shared/logic";
 import { fmtDate } from "../ui";
-import { EventForm } from "./Calendar";
+import { EventForm, SessionForm, deleteItem, type Item } from "./Calendar";
 import type { Calendars } from "./CalendarShare";
 import { askLocation, forgetLocation, runWeather, savedLocation, searchPlace, type RunWeather } from "../weather";
 
@@ -46,6 +46,7 @@ export default function DayPlanner({ notify, cal = "all", calendars = null }: { 
   const [settings, setSettings] = useState(false);
   // Neuer Termin direkt im Tagesplaner, auch durch Tippen auf eine freie Lücke
   const [form, setForm] = useState<{ start: string; end: string } | null>(null);
+  const [edit, setEdit] = useState<{ event: Item } | { session: Session } | null>(null);
   const run = async (fn: () => Promise<unknown>, msg?: string) => {
     try {
       await fn();
@@ -57,6 +58,24 @@ export default function DayPlanner({ notify, cal = "all", calendars = null }: { 
   };
   if (!data) return <Loading error={error} />;
   const d = data.date;
+  // Zum Ändern eines Termins brauchen wir alle Angaben (Notiz, Kalender, Eingeladene)
+  const editEvent = async (id: number) => {
+    try {
+      const r = await api<{ items: Item[] }>(`/calendar?from=${d}&to=${d}&cal=all`);
+      const item = r.items.find((x) => x.type === "event" && x.id === id);
+      if (item) (setForm(null), setEdit({ event: item }));
+    } catch (e) {
+      notify((e as Error).message);
+    }
+  };
+  const actions = (onEdit: () => void, onDelete: () => void) => (
+    <div className="row" style={{ gap: 12 }}>
+      <button className="linkbtn small" onClick={onEdit}>Ändern</button>
+      <button className="linkbtn small muted" onClick={onDelete}>Löschen</button>
+    </div>
+  );
+  const evActions = (e: Event) => e.mine ? actions(() => editEvent(e.id), () => deleteItem({ type: "event", id: e.id, title: e.title, participants: [] }, notify, reload)) : null;
+  const sesActions = (s: Session) => actions(() => (setForm(null), setEdit({ session: s })), () => deleteItem({ type: "session", id: s.id, title: s.title }, notify, reload));
   const sugg = data.suggestions.filter((s) => s.start);
   const planned = sugg.map((s) => ({ s, session: data.sessions.find((x) => x.id === s.sessionId)! })).filter((x) => x.session);
 
@@ -66,7 +85,7 @@ export default function DayPlanner({ notify, cal = "all", calendars = null }: { 
   for (const e of data.events.filter((e) => e.time)) {
     rows.push({
       start: toMin(e.time!), end: e.end_time ? toMin(e.end_time) : toMin(e.time!) + 60, kind: TRAINING.has(e.kind) ? "train" : "event",
-      node: <><div style={{ fontWeight: 600 }}>{e.title}</div><div className="small muted">{[e.end_time ? `${e.time}–${e.end_time}` : `${e.time} Uhr`, TYPE_LABEL[e.kind], e.place, e.mine ? null : "Einladung"].filter(Boolean).join(" · ")}</div></>,
+      node: <><div style={{ fontWeight: 600 }}>{e.title}</div><div className="small muted">{[e.end_time ? `${e.time}–${e.end_time}` : `${e.time} Uhr`, TYPE_LABEL[e.kind], e.place, e.mine ? null : "Einladung"].filter(Boolean).join(" · ")}</div>{evActions(e)}</>,
     });
   }
   for (const s of data.sessions.filter((s) => s.time)) {
@@ -76,7 +95,8 @@ export default function DayPlanner({ notify, cal = "all", calendars = null }: { 
         <>
           <div className="between"><span style={{ fontWeight: 600 }}>{s.title}</span>{s.done ? <span className="small ok">erledigt</span> : null}</div>
           <div className="small muted">{[`${s.time}–${fromMin(Math.min(toMin(s.time!) + s.duration_min, 1439))}`, TYPE_LABEL[s.kind], s.detail].filter(Boolean).join(" · ")}</div>
-          {!s.done && <button className="linkbtn small muted" onClick={() => run(() => api(`/sessions/${s.id}`, { method: "PATCH", body: { time: null } }), "Uhrzeit entfernt")}>Uhrzeit entfernen</button>}
+          {sesActions(s)}
+          {!s.done && <button className="linkbtn small muted" style={{ textAlign: "left" }} onClick={() => run(() => api(`/sessions/${s.id}`, { method: "PATCH", body: { time: null } }), "Uhrzeit entfernt")}>Uhrzeit entfernen</button>}
         </>
       ),
     });
@@ -102,7 +122,7 @@ export default function DayPlanner({ notify, cal = "all", calendars = null }: { 
     start: a, end: b, kind: "free",
     node: (
       <button className="linkbtn small muted" style={{ textAlign: "left" }} aria-label={`Termin von ${fromMin(a)} bis ${fromMin(b)} eintragen`}
-        onClick={() => setForm({ start: fromMin(Math.ceil(a / 15) * 15), end: fromMin(Math.min(Math.ceil(a / 15) * 15 + 60, b, 1439)) })}>
+        onClick={() => (setEdit(null), setForm({ start: fromMin(Math.ceil(a / 15) * 15), end: fromMin(Math.min(Math.ceil(a / 15) * 15 + 60, b, 1439)) }))}>
         frei {fromMin(a)}–{fromMin(b)} · {hours(b - a)} <span className="accent">+ eintragen</span>
       </button>
     ),
@@ -161,8 +181,16 @@ export default function DayPlanner({ notify, cal = "all", calendars = null }: { 
 
       <div className="between" style={{ alignItems: "center" }}>
         <div className="section">Ablauf</div>
-        <button className="btn small" onClick={() => setForm(form ? null : { start: "18:00", end: "19:00" })}>+ Termin</button>
+        <button className="btn small" onClick={() => (setEdit(null), setForm(form ? null : { start: "18:00", end: "19:00" }))}>+ Termin</button>
       </div>
+      {edit && "event" in edit && (
+        <EventForm key={"e" + edit.event.id} date={d} edit={edit.event} cal={cal} calendars={calendars} notify={notify} onDone={(changed) => (setEdit(null), changed && reload())} />
+      )}
+      {edit && "session" in edit && (
+        <SessionForm key={"s" + edit.session.id} notify={notify} onDone={(changed) => (setEdit(null), changed && reload())}
+          s={{ id: edit.session.id, date: edit.session.date, title: edit.session.title, time: edit.session.time, detail: edit.session.detail,
+            end: edit.session.time ? fromMin(Math.min(toMin(edit.session.time) + edit.session.duration_min, 1439)) : null }} />
+      )}
       {form && (
         <EventForm key={form.start} date={d} time={form} cal={cal} calendars={calendars} notify={notify} onDone={(changed) => (setForm(null), changed && reload())} />
       )}
@@ -171,6 +199,7 @@ export default function DayPlanner({ notify, cal = "all", calendars = null }: { 
         <div key={e.id} className="tl-body event" style={{ flex: "none" }}>
           <div style={{ fontWeight: 600 }}>{e.title}</div>
           <div className="small muted">{["ganztägig", TYPE_LABEL[e.kind], e.place, e.mine ? null : "Einladung"].filter(Boolean).join(" · ")}</div>
+          {evActions(e)}
         </div>
       ))}
 
@@ -212,6 +241,7 @@ export default function DayPlanner({ notify, cal = "all", calendars = null }: { 
           <div className="grow">
             <div style={{ fontWeight: 600 }}>{s.title}</div>
             <div className="small muted">{s.done ? "erledigt" : "ohne Uhrzeit"}</div>
+            {sesActions(s)}
           </div>
         </div>
       ))}
