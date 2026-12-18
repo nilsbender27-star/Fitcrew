@@ -61,6 +61,7 @@ function CalendarMonth({ notify }: TabProps) {
   const { data, error, reload } = useLoad<CalData>(`/calendar?from=${gridStart}&to=${addDays(gridStart, 41)}`);
   const [hidden, setHidden] = useState<number[]>([]);
   const [form, setForm] = useState<{ edit?: Item } | null>(null);
+  const [inviting, setInviting] = useState(false);
   if (!data) return <Loading error={error} />;
 
   const color = (id: number) => COLORS[Math.max(0, data.people.findIndex((p) => p.id === id)) % COLORS.length];
@@ -104,8 +105,10 @@ function CalendarMonth({ notify }: TabProps) {
               <i className="dot" style={{ background: color(p.id) }} />{p.me ? "Ich" : p.name}
             </button>
           ))}
+          <button className={"pill" + (inviting ? " on" : "")} onClick={() => setInviting(!inviting)}>+ Leute einladen</button>
         </div>
       </div>
+      {inviting && <InviteCard alone={data.people.length < 2} notify={notify} />}
 
       <div className="between" style={{ alignItems: "center" }}>
         <div className="section">{dayLabel(day)}</div>
@@ -115,9 +118,40 @@ function CalendarMonth({ notify }: TabProps) {
         <EventForm date={day} edit={form.edit} friends={data.people.filter((p) => !p.me)} notify={notify}
           onDone={(changed) => (setForm(null), changed && reload())} />
       )}
-      {agenda.length === 0 && !form && <div className="empty">Nichts eingetragen. Leg einen Termin an und lade deine Freunde ein.</div>}
+      {agenda.length === 0 && !form && <div className="empty">Nichts eingetragen. Tipp auf „+ Termin“, um etwas einzutragen und Freunde einzuladen.</div>}
       {agenda.map((i) => <ItemCard key={i.type + i.id} i={i} color={color(i.ownerId)} notify={notify} reload={reload} onEdit={() => setForm({ edit: i })} />)}
     </>
+  );
+}
+
+/** Neue Leute in den gemeinsamen Kalender holen: wer den Code eingibt, wird Freund und sieht den Kalender. */
+function InviteCard({ alone, notify }: { alone: boolean; notify: Notify }) {
+  const { data, error } = useLoad<{ inviteCode: string }>("/friends");
+  if (!data) return <Loading error={error} />;
+  const share = async () => {
+    const text = `Komm in unseren gemeinsamen FitCrew-Kalender! Öffne ${location.origin} und gib unter Crew → Freunde meinen Code ein: ${data.inviteCode}`;
+    try {
+      if (navigator.share) await navigator.share({ title: "FitCrew-Kalender", text });
+      else {
+        await navigator.clipboard.writeText(text);
+        notify("Einladung kopiert");
+      }
+    } catch {
+      /* abgebrochen */
+    }
+  };
+  return (
+    <div className="card hl">
+      <div style={{ fontWeight: 600, fontSize: 14 }}>Leute zum gemeinsamen Kalender einladen</div>
+      <div className="row">
+        <div className="grow display accent" style={{ fontSize: 26, fontWeight: 700, letterSpacing: 3 }}>{data.inviteCode}</div>
+        <button className="btn small" onClick={share}>Einladung teilen</button>
+      </div>
+      <div className="small muted" style={{ lineHeight: 1.45 }}>
+        Wer deinen Code eingibt, ist mit dir befreundet. Dann seht ihr gegenseitig eure Termine, jeder kann selbst etwas eintragen und die anderen dazu einladen.
+        {alone ? " Noch ist niemand dabei." : ""} Zugang zur App gibst du ihnen außerdem in Cloudflare Access frei.
+      </div>
+    </div>
   );
 }
 
@@ -167,14 +201,14 @@ function ItemCard({ i, color, notify, reload, onEdit }: { i: Item; color: string
   );
 }
 
-function EventForm({ date, edit, friends, notify, onDone }: {
-  date: string; edit?: Item; friends: { id: number; name: string }[]; notify: Notify; onDone: (changed: boolean) => void;
+export function EventForm({ date, time, edit, friends, notify, onDone }: {
+  date: string; time?: { start: string; end: string }; edit?: Item; friends: { id: number; name: string }[]; notify: Notify; onDone: (changed: boolean) => void;
 }) {
   const [f, setF] = useState({
     date: edit?.date ?? date,
     allDay: edit ? !edit.start : false,
-    time: edit?.start ?? "18:00",
-    endTime: edit?.end ?? "19:00",
+    time: edit?.start ?? time?.start ?? "18:00",
+    endTime: edit?.end ?? time?.end ?? "19:00",
     kind: edit?.kind ?? "appointment",
     title: edit?.title ?? "",
     place: edit?.place ?? "",
@@ -229,7 +263,8 @@ function EventForm({ date, edit, friends, notify, onDone }: {
       </label>
       {friends.length > 0 && (
         <>
-          <div className="label">Einladen</div>
+          <div className="label">Freunde einladen</div>
+          <div className="small muted">Der Termin landet auch in ihrem Kalender, sie können zu- oder absagen.</div>
           <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
             {friends.map((fr) => (
               <button type="button" key={fr.id} className={"pill" + (invite.includes(fr.id) ? " on" : "")}
