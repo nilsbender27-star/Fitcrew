@@ -133,7 +133,17 @@ const toDraft = (p: Template): Draft => ({
 
 function TemplateEditor({ draft, notify, onDone }: { draft: Draft; notify: (m: string) => void; onDone: () => void }) {
   const [f, setF] = useState(draft);
-  const recent = useLoad<{ recent: { name: string; best_kg: number }[] }>(`/exercises?date=${todayIso()}`);
+  const recent = useLoad<{ recent: Known[] }>(`/exercises?date=${todayIso()}`);
+  const [showAll, setShowAll] = useState(false);
+  const fmtKg = (v: number) => (v ? String(v).replace(".", ",") : "");
+  // Gemerkte Übungen mit einem Tipp einfügen, mit den Werten vom letzten Mal. Eine leere letzte Zeile wird dabei ersetzt.
+  const insert = (k: Known) => {
+    const row = { name: k.name, sets: String(k.sets), reps: String(k.reps), kg: fmtKg(k.last_kg) };
+    const ex = f.exercises.at(-1)?.name.trim() === "" ? f.exercises.slice(0, -1) : f.exercises;
+    setF({ ...f, exercises: [...ex, row, { name: "", sets: row.sets, reps: row.reps, kg: "" }] });
+  };
+  const inDraft = new Set(f.exercises.map((x) => x.name.trim().toLowerCase()));
+  const known = (recent.data?.recent ?? []).filter((k) => !inDraft.has(k.name.toLowerCase()));
   const setEx = (i: number, patch: Partial<Draft["exercises"][number]>) => setF({ ...f, exercises: f.exercises.map((e, j) => (j === i ? { ...e, ...patch } : e)) });
   const move = (i: number, d: -1 | 1) => {
     const ex = [...f.exercises];
@@ -184,7 +194,7 @@ function TemplateEditor({ draft, notify, onDone }: { draft: Draft; notify: (m: s
             <input className="input grow" list="tpl-recent" aria-label={`Übung ${i + 1}`} value={x.name} maxLength={80} placeholder="z. B. Bankdrücken"
               onChange={(e) => {
                 const r = recent.data?.recent.find((y) => y.name === e.target.value);
-                setEx(i, { name: e.target.value, kg: r && !x.kg ? String(r.best_kg).replace(".", ",") : x.kg });
+                setEx(i, r ? { name: r.name, sets: String(r.sets), reps: String(r.reps), kg: x.kg || fmtKg(r.last_kg) } : { name: e.target.value });
               }} />
             <button type="button" className="btn ghost small" aria-label="Nach oben" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
             <button type="button" className="btn danger small" aria-label="Übung entfernen" onClick={() => setF({ ...f, exercises: f.exercises.filter((_, j) => j !== i) })}>×</button>
@@ -199,6 +209,19 @@ function TemplateEditor({ draft, notify, onDone }: { draft: Draft; notify: (m: s
       <button type="button" className="btn ghost small" onClick={() => setF({ ...f, exercises: [...f.exercises, { name: "", sets: f.exercises.at(-1)?.sets ?? "3", reps: f.exercises.at(-1)?.reps ?? "10", kg: "" }] })}>
         + Übung
       </button>
+      {known.length > 0 && (
+        <>
+          <div className="label">Schnell einfügen: deine Übungen mit den Werten vom letzten Mal</div>
+          <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+            {(showAll ? known : known.slice(0, 10)).map((k) => (
+              <button type="button" key={k.name} className="pill known" onClick={() => insert(k)} aria-label={`${k.name} einfügen`}>
+                + {k.name} <span className="muted">{k.sets}×{k.reps}{k.last_kg ? ` · ${k.last_kg.toLocaleString("de-DE")} kg` : ""}</span>
+              </button>
+            ))}
+            {!showAll && known.length > 10 && <button type="button" className="pill" onClick={() => setShowAll(true)}>Alle {known.length}</button>}
+          </div>
+        </>
+      )}
       <div className="grid2">
         <button type="button" className="btn ghost" onClick={onDone}>Abbrechen</button>
         <button className="btn">Speichern</button>
