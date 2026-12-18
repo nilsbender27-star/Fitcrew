@@ -6,6 +6,7 @@ import { fmtDate } from "../ui";
 import { type DayData } from "./DayPlanner";
 import CheckinCard from "./Checkin";
 import { RoutineList } from "./Routines";
+import { QuickAddEvent } from "./Calendar";
 import { YearReviewButton } from "./YearReview";
 
 type Goal = { id: number; label: string; unit: string; period: string; target: number; value: number; timeShare: number };
@@ -121,6 +122,7 @@ export default function Home({ me, go, notify }: TabProps) {
 
       <div className="card" style={{ gap: 8 }}>
         <div className="between"><div style={{ fontWeight: 600 }}>Nächste 7 Tage</div><button className="linkbtn small muted" onClick={() => openPlan()}>Zum Plan</button></div>
+        <div><QuickAddEvent date={t} notify={notify} onDone={() => (cal.reload(), day.reload())} /></div>
         {byDay.size === 0 && <div className="small muted">Noch nichts geplant. Unter Training kannst du dir einen Plan erstellen lassen.</div>}
         {[...byDay.entries()].map(([date, items]) => (
           <div key={date} className="row small" style={{ alignItems: "flex-start" }}>
