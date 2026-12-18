@@ -9,11 +9,12 @@ import { encrypt } from "./crypto";
 import type { AppEnv, Env, User } from "./env";
 import { GarminError, backfillUser, exchangeKey, syncAll, syncUser } from "./garmin";
 import { isPushEndpoint, notifyUser, pushEnabled, type PushMessage } from "./push";
-import { hourly, registerFeatures, sendReminders, settingsOf } from "./features";
+import { checkinOf, hourly, registerFeatures, sendReminders, settingsOf } from "./features";
+import { checkinHint, combineRecovery } from "../shared/checkin";
 import { StravaError, authorizeUrl, backfillStrava, connect as connectStrava, disconnect as disconnectStrava, stravaEnabled, syncStravaAll, syncStravaUser } from "./strava";
 import { hookStatements, newHookToken, parseHookBody, sha256Hex } from "./healthHook";
 import { LIBRARY, pausedBy } from "../shared/library";
-import { canonicalName, dayHint } from "../shared/features";
+import { canonicalName } from "../shared/features";
 
 const app = new Hono<AppEnv>().basePath("/api");
 export const REMINDER_CRON = "*/15 * * * *";
@@ -733,8 +734,9 @@ app.get("/plan", async (c) => {
   const coach = coachSuggestion(today(), metrics, sessions, metrics.slice(0, -1).map((m) => m.hrv_avg ?? 0));
   // Erholungs-Hinweis für heute aus Schlaf, Ruhepuls, HRV, Body Battery und Stress
   const latest = metrics.at(-1)?.date === today() ? metrics.at(-1)! : null;
-  const rec = recovery(latest, metrics.slice(0, -1).map((m) => m.hrv_avg ?? 0), metrics.slice(0, -1).map((m) => m.resting_hr ?? 0));
-  const hint = latest ? { ...dayHint(rec, sessions.filter((s) => s.date === today())), score: rec.score } : null;
+  const ci = await checkinOf(db, me, today());
+  const rec = combineRecovery(recovery(latest, metrics.slice(0, -1).map((m) => m.hrv_avg ?? 0), metrics.slice(0, -1).map((m) => m.resting_hr ?? 0)), ci);
+  const hint = latest || ci ? { ...checkinHint(rec, ci, sessions.filter((s) => s.date === today())), score: rec.score } : null;
   return c.json({ weekStart: ws, sessions, plans: planOut, coach, hint });
 });
 
