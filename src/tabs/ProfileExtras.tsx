@@ -99,7 +99,7 @@ export function Appearance() {
 
 /** Eigene Daten als CSV herunterladen. */
 export function Export() {
-  const files = [["aktivitaeten", "Aktivitäten"], ["kraft", "Kraft-Log"], ["plan", "Plan-Einheiten"], ["gesundheit", "Garmin-Tageswerte"], ["koerper", "Körperwerte"], ["rekorde", "Rekorde"]];
+  const files = [["aktivitaeten", "Aktivitäten"], ["kraft", "Kraft-Log"], ["plan", "Plan-Einheiten"], ["gesundheit", "Garmin-Tageswerte"], ["koerper", "Körperwerte"], ["checkin", "Check-ins"], ["rekorde", "Rekorde"]];
   return (
     <div className="card">
       <div style={{ fontWeight: 600 }}>Daten exportieren</div>

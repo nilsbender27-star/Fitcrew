@@ -111,7 +111,7 @@ export function restingHrSubscore(m: DailyMetrics, recentRhr: number[]): number 
   return clamp(Math.round(92 - diff * 10));
 }
 
-export type RecoveryFactor = { key: keyof typeof RECOVERY_WEIGHTS; label: string; value: number; weight: number };
+export type RecoveryFactor = { key: keyof typeof RECOVERY_WEIGHTS | "feel"; label: string; value: number; weight: number };
 export type Recovery = { score: number | null; label: string; advice: string; factors: RecoveryFactor[] };
 
 export function recovery(m: DailyMetrics | null, recentHrv: number[] = [], recentRhr: number[] = []): Recovery {
@@ -128,6 +128,11 @@ export function recovery(m: DailyMetrics | null, recentHrv: number[] = [], recen
   if (parts.length === 0) return { score: null, label: "keine Daten", advice: "Für heute fehlen noch Werte von der Uhr.", factors: [] };
   const wsum = parts.reduce((a, p) => a + p.weight, 0);
   const score = Math.round(parts.reduce((a, p) => a + p.value * p.weight, 0) / wsum);
+  return { score, ...rateRecovery(score, parts), factors: parts };
+}
+
+/** Einstufung und Rat zu einem Erholungs-Score, mit dem schwächsten Faktor als Hinweis. */
+export function rateRecovery(score: number, parts: RecoveryFactor[]): { label: string; advice: string } {
   let label: string, advice: string;
   if (score >= 75) {
     label = "bereit";
@@ -140,8 +145,8 @@ export function recovery(m: DailyMetrics | null, recentHrv: number[] = [], recen
     advice = "Dein Körper braucht Pause. Ruhetag oder nur ganz locker bewegen.";
   }
   const weakest = parts.slice().sort((a, b) => a.value - b.value)[0];
-  if (weakest.value < 60) advice += ` Am schwächsten ist gerade: ${weakest.label}.`;
-  return { score, label, advice, factors: parts };
+  if (weakest && weakest.value < 60) advice += ` Am schwächsten ist gerade: ${weakest.label}.`;
+  return { label, advice };
 }
 
 // ---------- Coach (regelbasiert) ----------

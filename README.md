@@ -5,6 +5,7 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 **Was drin ist**
 
 - **Heute:** Startseite mit Erholungs-Hinweis, Training des Tages, Schritten, Serie, nächstem Termin, Zielen, Wochenvorschau und neuen Rekorden der Crew
+- **Täglicher Check-in:** morgens fünf Fragen per Tippen (Energie, Schlafgefühl, Muskelkater mit Körperstelle, Stimmung, Stress, dazu „krank“, optional Gewicht und Notiz). Daraus und aus den Garmin-Werten entsteht die Ausgangslage für den Tag: gemeinsamer Score (Gefühl zählt 35 %), Hinweis hart, locker oder Pause, Trainingsbelastung der letzten 7 Tage im Vergleich zu sonst, was heute und morgen ansteht und was gestern offen blieb. Fließt auch in Tagesplaner, Plan und Morgen-Mitteilung ein
 - **Tagesplaner und Zeit-Optimierer (Kalender → Mein Tag):** Zeitachse mit Terminen und Einheiten, freie Fenster, Vorschläge für Einheiten ohne Uhrzeit (Lieblingszeit, Puffer um Termine, harte Einheiten nicht spät vor dem Schlafen, Schlafrhythmus aus Garmin), Wochen-Tipp und Laufwetter (Open-Meteo)
 - **Erholungs-Hinweis:** Schlaf, Ruhepuls (neu, im Vergleich zum eigenen Schnitt), HRV, Body Battery und Stress ergeben „harter Tag“, „lieber locker“ oder „Pause“
 - **Rekorde:** werden automatisch erkannt (längster Lauf, geschätzte Bestzeiten, Höhenmeter, schwerstes Gewicht pro Übung) und mit einer Mitteilung gefeiert

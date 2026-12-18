@@ -3,7 +3,8 @@ import type { TabProps } from "../App";
 import { Bar, Loading, todayIso, useLoad } from "../util";
 import { addDays } from "../../shared/logic";
 import { fmtDate } from "../ui";
-import { HintCard, type DayData } from "./DayPlanner";
+import { type DayData } from "./DayPlanner";
+import CheckinCard from "./Checkin";
 import { RoutineList } from "./Routines";
 import { YearReviewButton } from "./YearReview";
 
@@ -15,7 +16,7 @@ type Records = { crew: { key: string; label: string; value: string; previous: st
 const PERIOD: Record<string, string> = { week: "diese Woche", month: "diesen Monat", year: "dieses Jahr" };
 
 /** Startseite: alles Wichtige auf einen Blick, wie Widgets. */
-export default function Home({ me, go }: TabProps) {
+export default function Home({ me, go, notify }: TabProps) {
   const t = todayIso();
   const day = useLoad<DayData & { steps: number | null }>("/day");
   const goals = useLoad<{ goals: Goal[] }>("/goals");
@@ -49,7 +50,8 @@ export default function Home({ me, go }: TabProps) {
         <div className="title">{hello}, {me.name.split(" ")[0]}</div>
         <div className="small muted">{fmtDate(t, { weekday: "long", day: "numeric", month: "long" })}</div>
       </div>
-      <HintCard hint={d.hint} />
+      {/* Täglicher Check-in, danach die Ausgangslage für den Tag (ersetzt den reinen Erholungs-Hinweis) */}
+      <CheckinCard notify={notify} go={go} onSaved={day.reload} />
 
       {/* Vier Kacheln, jede führt zum passenden Bereich */}
       <div className="grid2">

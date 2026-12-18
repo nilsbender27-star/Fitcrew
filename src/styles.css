@@ -181,3 +181,11 @@ textarea.input { padding: 10px 12px; min-height: 70px; }
 .pill.known { text-align: left; }
 .pill.known .muted { font-weight: 500; margin-left: 4px; }
 .card.ex-stat { border: 0; color: var(--text); text-align: left; cursor: pointer; font: inherit; gap: 8px; }
+
+/* Täglicher Check-in */
+.scale-row { display: flex; flex-direction: column; gap: 6px; }
+.scale { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.scale button { min-height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--inset); font-size: 22px; cursor: pointer; filter: grayscale(0.6); opacity: 0.75; }
+.scale button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); filter: none; opacity: 1; }
+.brief-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; cursor: pointer; }
+.brief-stat { background: var(--inset); border-radius: 12px; padding: 8px 10px; display: flex; flex-direction: column; gap: 1px; }
