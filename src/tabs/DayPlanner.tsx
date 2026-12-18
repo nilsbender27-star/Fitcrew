@@ -3,6 +3,7 @@ import { api } from "../api";
 import { Loading, TYPE_LABEL, useLoad } from "../util";
 import { addDays } from "../../shared/logic";
 import { fmtDate } from "../ui";
+import { EventForm } from "./Calendar";
 import { askLocation, forgetLocation, runWeather, savedLocation, searchPlace, type RunWeather } from "../weather";
 
 type Session = { id: number; date: string; kind: string; title: string; detail: string | null; done: number; time: string | null; duration_min: number };
@@ -41,6 +42,9 @@ export default function DayPlanner({ notify }: { notify: (m: string) => void }) 
   const [date, setDate] = useState<string | null>(null);
   const { data, error, reload } = useLoad<DayData>(`/day${date ? `?date=${date}` : ""}`);
   const [settings, setSettings] = useState(false);
+  // Neuer Termin direkt im Tagesplaner, auch durch Tippen auf eine freie Lücke
+  const [form, setForm] = useState<{ start: string; end: string } | null>(null);
+  const friends = useLoad<{ friends: { id: number; name: string }[] }>(form ? "/friends" : null).data?.friends ?? [];
   const run = async (fn: () => Promise<unknown>, msg?: string) => {
     try {
       await fn();
@@ -93,14 +97,24 @@ export default function DayPlanner({ notify }: { notify: (m: string) => void }) 
   // Freie Lücken im Trainingsfenster sichtbar machen
   const w0 = d === data.today && data.now ? Math.max(toMin(data.window.start), toMin(data.now)) : toMin(data.window.start);
   const w1 = toMin(data.window.end);
+  const freeRow = (a: number, b: number): Row => ({
+    start: a, end: b, kind: "free",
+    node: (
+      <button className="linkbtn small muted" style={{ textAlign: "left" }} aria-label={`Termin von ${fromMin(a)} bis ${fromMin(b)} eintragen`}
+        onClick={() => setForm({ start: fromMin(Math.ceil(a / 15) * 15), end: fromMin(Math.min(Math.ceil(a / 15) * 15 + 60, b, 1439)) })}>
+        frei {fromMin(a)}–{fromMin(b)} · {hours(b - a)} <span className="accent">+ eintragen</span>
+      </button>
+    ),
+  });
+  const allDay = data.events.filter((e) => !e.time);
   const withFree: Row[] = [];
   let cur = w0;
   for (const r of rows) {
-    if (r.start - cur >= 45 && cur < w1) withFree.push({ start: cur, end: Math.min(r.start, w1), kind: "free", node: <div className="small muted">frei {fromMin(cur)}–{fromMin(Math.min(r.start, w1))} · {hours(Math.min(r.start, w1) - cur)}</div> });
+    if (r.start - cur >= 45 && cur < w1) withFree.push(freeRow(cur, Math.min(r.start, w1)));
     withFree.push(r);
     cur = Math.max(cur, r.end);
   }
-  if (w1 - cur >= 45) withFree.push({ start: cur, end: w1, kind: "free", node: <div className="small muted">frei {fromMin(cur)}–{fromMin(w1)} · {hours(w1 - cur)}</div> });
+  if (w1 - cur >= 45) withFree.push(freeRow(cur, w1));
 
   const untimed = data.sessions.filter((s) => !s.time);
   const noSlot = data.suggestions.filter((s) => !s.start);
@@ -135,8 +149,23 @@ export default function DayPlanner({ notify }: { notify: (m: string) => void }) 
         </button>
       )}
 
+      <div className="between" style={{ alignItems: "center" }}>
+        <div className="section">Ablauf</div>
+        <button className="btn small" onClick={() => setForm(form ? null : { start: "18:00", end: "19:00" })}>+ Termin</button>
+      </div>
+      {form && (
+        <EventForm key={form.start} date={d} time={form} friends={friends} notify={notify} onDone={(changed) => (setForm(null), changed && reload())} />
+      )}
+
+      {allDay.map((e) => (
+        <div key={e.id} className="tl-body event" style={{ flex: "none" }}>
+          <div style={{ fontWeight: 600 }}>{e.title}</div>
+          <div className="small muted">{["ganztägig", TYPE_LABEL[e.kind], e.place, e.mine ? null : "Einladung"].filter(Boolean).join(" · ")}</div>
+        </div>
+      ))}
+
       <div className="timeline">
-        {withFree.length === 0 && untimed.length === 0 && <div className="empty">Für diesen Tag ist nichts geplant.</div>}
+        {withFree.length === 0 && untimed.length === 0 && allDay.length === 0 && <div className="empty">Für diesen Tag ist nichts geplant.</div>}
         {withFree.map((r, i) => (
           <div key={i} className="tl-item">
             <div className="tl-time">{fromMin(r.start)}</div>
