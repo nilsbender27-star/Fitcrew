@@ -11,11 +11,15 @@ import { GarminError, backfillUser, exchangeKey, syncAll, syncUser } from "./gar
 import { isPushEndpoint, notifyUser, pushEnabled, type PushMessage } from "./push";
 import { checkinOf, hourly, registerFeatures, sendReminders, settingsOf } from "./features";
 import { checkinHint, combineRecovery } from "../shared/checkin";
+import { backupStatus, backupStep } from "./backup";
+import { createSeries, extendSeries, type SeriesRow } from "./series";
+import { FREQ_LABEL, SERIES_FREQS, dayDiff, type SeriesFreq } from "../shared/series";
 import { StravaError, authorizeUrl, backfillStrava, connect as connectStrava, disconnect as disconnectStrava, stravaEnabled, syncStravaAll, syncStravaUser } from "./strava";
 import { hookStatements, newHookToken, parseHookBody, sha256Hex } from "./healthHook";
 import { LIBRARY, pausedBy } from "../shared/library";
 import { calendarScope, memberCalendars, scopeWhere } from "./calendars";
-import { canonicalName } from "../shared/features";
+import { DEFAULT_DURATION, canonicalName, localParts } from "../shared/features";
+import { togetherSlots, type PersonDay } from "../shared/together";
 
 const app = new Hono<AppEnv>().basePath("/api");
 export const REMINDER_CRON = "*/15 * * * *";
@@ -947,7 +951,7 @@ const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 
 type MeetupRow = {
   id: number; creator_id: number; date: string; time: string | null; end_time: string | null; kind: string; title: string;
-  place: string | null; note: string | null; calendar_id: number | null;
+  place: string | null; note: string | null; calendar_id: number | null; series_id: number | null;
 };
 type PartRow = { meetup_id: number; user_id: number; status: "invited" | "yes" | "no" };
 type CalRow = { id: number; owner_id: number; name: string };
@@ -975,7 +979,10 @@ function canSeeMeetup(m: MeetupRow, me: number, memberOf: number[], parts: PartR
   return m.creator_id === me || parts.some((p) => p.meetup_id === m.id && p.user_id === me) || (m.calendar_id != null && memberOf.includes(m.calendar_id));
 }
 
-function meetupOut(m: MeetupRow, me: number, memberOf: number[], parts: PartRow[], names: Map<number, { name: string }>, cals: Map<number, string>) {
+function meetupOut(
+  m: MeetupRow, me: number, memberOf: number[], parts: PartRow[], names: Map<number, { name: string }>, cals: Map<number, string>,
+  series: Map<number, Pick<SeriesRow, "freq" | "until">> = new Map(),
+) {
   const mineParts = parts.filter((p) => p.meetup_id === m.id && p.user_id !== m.creator_id);
   const myStatus = m.creator_id === me ? "yes" : mineParts.find((p) => p.user_id === me)?.status ?? null;
   const inCal = m.calendar_id != null && memberOf.includes(m.calendar_id);
@@ -984,6 +991,8 @@ function meetupOut(m: MeetupRow, me: number, memberOf: number[], parts: PartRow[
     mine: m.creator_id === me, busy: false,
     title: m.title, kind: m.kind, place: m.place, note: m.note,
     calendarId: m.calendar_id, calendarName: m.calendar_id != null ? cals.get(m.calendar_id) ?? null : null,
+    seriesId: m.series_id, repeat: m.series_id != null ? series.get(m.series_id)?.freq ?? null : null,
+    repeatUntil: m.series_id != null ? series.get(m.series_id)?.until ?? null : null,
     myStatus,
     canJoin: m.creator_id !== me && (inCal || myStatus !== null),
     participants: [
@@ -1000,6 +1009,13 @@ const sessionEnd = (t: string, min: number) => {
   const e = Math.min(toMin(t) + min, 23 * 60 + 59);
   return `${String(Math.floor(e / 60)).padStart(2, "0")}:${String(e % 60).padStart(2, "0")}`;
 };
+
+async function seriesInfo(db: D1Database, rows: { series_id: number | null }[]): Promise<Map<number, Pick<SeriesRow, "freq" | "until">>> {
+  const ids = [...new Set(rows.flatMap((r) => (r.series_id != null ? [r.series_id] : [])))];
+  if (!ids.length) return new Map();
+  const { results } = await db.prepare(`SELECT id, freq, until FROM meetup_series WHERE id IN (${inList(ids)})`).bind(...ids).all<{ id: number; freq: SeriesFreq; until: string | null }>();
+  return new Map(results.map((r) => [r.id, r]));
+}
 
 async function calendarNames(db: D1Database, ids: number[]): Promise<Map<number, string>> {
   const u = [...new Set(ids)];
@@ -1032,7 +1048,8 @@ app.get("/calendar", async (c) => {
   const people = [me, ...scope.members];
   const names = await usersById(db, [...new Set([...people, ...rows.map((m) => m.creator_id), ...parts.map((p) => p.user_id)])]);
   const cals = await calendarNames(db, rows.flatMap((m) => (m.calendar_id != null ? [m.calendar_id] : [])));
-  const events = rows.filter((m) => canSeeMeetup(m, me, scope.memberOf, parts)).map((m) => meetupOut(m, me, scope.memberOf, parts, names, cals));
+  const series = await seriesInfo(db, rows);
+  const events = rows.filter((m) => canSeeMeetup(m, me, scope.memberOf, parts)).map((m) => meetupOut(m, me, scope.memberOf, parts, names, cals, series));
   const extra = [...new Set(events.map((e) => e.ownerId))].filter((id) => !people.includes(id));
   return c.json({
     from,
@@ -1069,12 +1086,70 @@ async function inviteList(db: D1Database, me: number, raw: unknown): Promise<num
   return ids;
 }
 
+/**
+ * Gemeinsame Einheit vorschlagen: freie Zeiten in den nächsten Tagen, in denen ich und die Gewählten können.
+ * ?with=2,5&days=7&duration=60. Geht nur mit Leuten, die ich auch einladen darf. Zurück kommen nur die
+ * gemeinsamen freien Zeiten, nie Termine oder Pläne der anderen.
+ */
+app.get("/together", async (c) => {
+  const me = c.get("user").id;
+  const db = c.env.DB;
+  const others = [...new Set((c.req.query("with") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0 && n !== me))].slice(0, 5);
+  if (!others.length) throw new HttpError(400, "Wähle mindestens eine Person");
+  const ok = await invitable(db, me);
+  if (others.some((id) => !ok.includes(id))) throw new HttpError(403, "Das geht nur mit Freunden und Leuten aus deinen Kalendern");
+  const days = Math.round(numIn(c.req.query("days") ?? 7, "Tage", 1, 14));
+  const duration = Math.round(numIn(c.req.query("duration") ?? 60, "Dauer", 15, 240));
+  const people = [me, ...others];
+  const settings = await Promise.all(people.map((id) => settingsOf(db, id)));
+  const local = localParts(new Date(), settings[0].tz);
+  const from = local.date;
+  const to = addDays(from, days - 1);
+  const [{ results: events }, { results: sessions }] = await Promise.all([
+    db.prepare(
+      `SELECT DISTINCT m.id, m.date, m.time, m.end_time, p.uid FROM meetups m
+       JOIN (SELECT id AS mid, creator_id AS uid FROM meetups UNION SELECT meetup_id, user_id FROM meetup_participants WHERE status = 'yes') p ON p.mid = m.id
+       WHERE m.date >= ? AND m.date <= ? AND m.time IS NOT NULL AND p.uid IN (${inList(people)})`,
+    ).bind(from, to, ...people).all<{ id: number; date: string; time: string; end_time: string | null; uid: number }>(),
+    db.prepare(`SELECT user_id, date, time, duration_min, kind FROM sessions WHERE user_id IN (${inList(people)}) AND date >= ? AND date <= ? AND time IS NOT NULL AND kind != 'rest' AND done = 0`)
+      .bind(...people, from, to).all<{ user_id: number; date: string; time: string; duration_min: number | null; kind: string }>(),
+  ]);
+  const plan = Array.from({ length: days }, (_, i) => {
+    const date = addDays(from, i);
+    return {
+      date,
+      now: i === 0 ? local.minutes : null,
+      people: people.map((id, k): PersonDay => ({
+        start: toMin(settings[k].day_start),
+        end: toMin(settings[k].day_end),
+        prefer: settings[k].prefer,
+        busy: [
+          ...events.filter((e) => e.uid === id && e.date === date).map((e) => ({ start: toMin(e.time), end: e.end_time ? toMin(e.end_time) : toMin(e.time) + 60, title: "" })),
+          ...sessions.filter((x) => x.user_id === id && x.date === date)
+            .map((x) => ({ start: toMin(x.time), end: toMin(x.time) + (x.duration_min ?? DEFAULT_DURATION[x.kind] ?? 60), title: "" })),
+        ],
+      })),
+    };
+  });
+  const names = await usersById(db, others);
+  return c.json({ from, to, duration, with: others.map((id) => ({ id, name: names.get(id)?.name ?? "?" })), slots: togetherSlots(plan, duration) });
+});
+
 /** Kalender-ID aus der Anfrage: null = eigener Kalender, sonst muss ich Mitglied sein. */
 async function calendarParam(db: D1Database, me: number, v: unknown): Promise<number | null> {
   if (v == null || v === "" || v === "me") return null;
   const id = Number(v);
   if (!(await memberCalendars(db, me)).includes(id)) throw new HttpError(403, "In diesem Kalender bist du nicht dabei");
   return id;
+}
+
+/** Wiederholung aus der Anfrage: { repeat: "weekly" | "biweekly" | "monthly", repeatUntil?: "YYYY-MM-DD" } */
+function repeatParam(v: unknown, first: string, untilRaw: unknown): { freq: SeriesFreq; until: string | null } | null {
+  if (v == null || v === "" || v === "none") return null;
+  if (!SERIES_FREQS.includes(v as SeriesFreq)) throw new HttpError(400, "Wiederholung ist ungültig");
+  const until = untilRaw == null || untilRaw === "" ? null : date(untilRaw, "Ende der Wiederholung");
+  if (until && until < first) throw new HttpError(400, "Die Wiederholung endet vor dem ersten Termin");
+  return { freq: v as SeriesFreq, until };
 }
 
 app.post("/meetups", async (c) => {
@@ -1087,13 +1162,27 @@ app.post("/meetups", async (c) => {
   const calendarId = await calendarParam(db, me, b.calendarId);
   const invite = await inviteList(db, me, b.inviteIds);
   const kind = MEETUP_KINDS.includes(String(b.kind)) ? String(b.kind) : "other";
-  const m = await db.prepare("INSERT INTO meetups (creator_id, date, time, end_time, kind, title, place, note, visibility, calendar_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'private', ?) RETURNING id")
-    .bind(me, d, start, end, kind, str(b.title, "Titel", 120), str(b.place, "Ort", 120, false), str(b.note, "Notiz", 300, false), calendarId)
-    .first<{ id: number }>();
-  if (invite.length) await db.batch(invite.map((id) => db.prepare("INSERT INTO meetup_participants (meetup_id, user_id, status) VALUES (?, ?, 'invited')").bind(m!.id, id)));
-  const when = new Date(d + "T12:00:00").toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "numeric" }) + (start ? `, ${start} Uhr` : "");
-  for (const id of invite) push(c, id, { title: `${c.get("user").name} lädt dich ein`, body: `${String(b.title).slice(0, 80)} am ${when}`, url: "/#cal", tag: `m-${m!.id}` });
-  return c.json({ id: m!.id });
+  const title = str(b.title, "Titel", 120)!;
+  const t = { time: start, end_time: end, kind, title, place: str(b.place, "Ort", 120, false), note: str(b.note, "Notiz", 300, false), calendar_id: calendarId };
+  const repeat = repeatParam(b.repeat, d, b.repeatUntil);
+  let id: number;
+  let count = 1;
+  if (repeat) {
+    const r = await createSeries(db, me, d, repeat.freq, repeat.until, t, invite, today());
+    id = r.firstId;
+    count = r.count;
+  } else {
+    const m = await db.prepare("INSERT INTO meetups (creator_id, date, time, end_time, kind, title, place, note, visibility, calendar_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'private', ?) RETURNING id")
+      .bind(me, d, t.time, t.end_time, t.kind, t.title, t.place, t.note, t.calendar_id)
+      .first<{ id: number }>();
+    id = m!.id;
+    if (invite.length) await db.batch(invite.map((u) => db.prepare("INSERT INTO meetup_participants (meetup_id, user_id, status) VALUES (?, ?, 'invited')").bind(id, u)));
+  }
+  const when = repeat
+    ? `${FREQ_LABEL[repeat.freq]} ab ${new Date(d + "T12:00:00").toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "numeric" })}`
+    : "am " + new Date(d + "T12:00:00").toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "numeric" });
+  for (const u of invite) push(c, u, { title: `${c.get("user").name} lädt dich ein`, body: `${title.slice(0, 80)} ${when}${start ? `, ${start} Uhr` : ""}`, url: "/#cal", tag: `m-${id}` });
+  return c.json({ id, count });
 });
 
 app.patch("/meetups/:id", async (c) => {
@@ -1104,24 +1193,44 @@ app.patch("/meetups/:id", async (c) => {
   if (!m) throw new HttpError(404, "Nur wer den Termin angelegt hat, kann ihn ändern");
   const [start, end] = timeRange("time" in b ? time(b.time) : m.time, "endTime" in b ? time(b.endTime, "Ende") : "time" in b ? null : m.end_time);
   const calendarId = "calendarId" in b ? await calendarParam(db, me, b.calendarId) : m.calendar_id;
-  const stmts = [
-    db.prepare("UPDATE meetups SET date = ?, time = ?, end_time = ?, kind = ?, title = ?, place = ?, note = ?, calendar_id = ? WHERE id = ?").bind(
-      "date" in b ? date(b.date) : m.date, start, end,
-      "kind" in b ? (MEETUP_KINDS.includes(String(b.kind)) ? String(b.kind) : "other") : m.kind,
-      "title" in b ? str(b.title, "Titel", 120) : m.title,
-      "place" in b ? str(b.place, "Ort", 120, false) : m.place,
-      "note" in b ? str(b.note, "Notiz", 300, false) : m.note,
-      calendarId, m.id,
-    ),
-  ];
-  if ("inviteIds" in b) {
-    // Offene Einladungen werden ersetzt, wer schon zu- oder abgesagt hat, bleibt.
-    const invite = await inviteList(db, me, b.inviteIds);
-    stmts.push(db.prepare(`DELETE FROM meetup_participants WHERE meetup_id = ? AND status = 'invited'${invite.length ? ` AND user_id NOT IN (${inList(invite)})` : ""}`).bind(m.id, ...invite));
-    for (const id of invite) stmts.push(db.prepare("INSERT OR IGNORE INTO meetup_participants (meetup_id, user_id, status) VALUES (?, ?, 'invited')").bind(m.id, id));
+  const newDate = "date" in b ? date(b.date) : m.date;
+  const fields = {
+    kind: "kind" in b ? (MEETUP_KINDS.includes(String(b.kind)) ? String(b.kind) : "other") : m.kind,
+    title: "title" in b ? str(b.title, "Titel", 120) : m.title,
+    place: "place" in b ? str(b.place, "Ort", 120, false) : m.place,
+    note: "note" in b ? str(b.note, "Notiz", 300, false) : m.note,
+  };
+  const invite = "inviteIds" in b ? await inviteList(db, me, b.inviteIds) : null;
+  // Bei einer Reihe: nur dieser Termin oder dieser und alle folgenden (Tag wird um gleich viele Tage verschoben)
+  const following = b.scope === "following" && m.series_id != null;
+  const targets = following
+    ? (await db.prepare("SELECT id, date FROM meetups WHERE series_id = ? AND date >= ? AND creator_id = ? ORDER BY date").bind(m.series_id, m.date, me).all<{ id: number; date: string }>()).results
+    : [{ id: m.id, date: m.date }];
+  const shift = dayDiff(m.date, newDate);
+  const stmts: D1PreparedStatement[] = [];
+  for (const x of targets) {
+    stmts.push(db.prepare("UPDATE meetups SET date = ?, time = ?, end_time = ?, kind = ?, title = ?, place = ?, note = ?, calendar_id = ? WHERE id = ?").bind(
+      addDays(x.date, shift), start, end, fields.kind, fields.title, fields.place, fields.note, calendarId, x.id,
+    ));
+    if (invite) {
+      // Offene Einladungen werden ersetzt, wer schon zu- oder abgesagt hat, bleibt.
+      stmts.push(db.prepare(`DELETE FROM meetup_participants WHERE meetup_id = ? AND status = 'invited'${invite.length ? ` AND user_id NOT IN (${inList(invite)})` : ""}`).bind(x.id, ...invite));
+      for (const id of invite) stmts.push(db.prepare("INSERT OR IGNORE INTO meetup_participants (meetup_id, user_id, status) VALUES (?, ?, 'invited')").bind(x.id, id));
+    }
   }
-  await db.batch(stmts);
-  return c.json({ ok: true });
+  if (following) {
+    const s = await db.prepare("SELECT * FROM meetup_series WHERE id = ?").bind(m.series_id).first<SeriesRow>();
+    if (s) {
+      // Ab hier zählt die Reihe vom neuen Tag aus. Ein neues Ende löscht Termine danach.
+      const until = "repeatUntil" in b ? (b.repeatUntil ? date(b.repeatUntil, "Ende der Wiederholung") : null) : s.until ? addDays(s.until, shift) : null;
+      if (until && until < newDate) throw new HttpError(400, "Die Wiederholung endet vor diesem Termin");
+      stmts.push(db.prepare("UPDATE meetup_series SET first_date = ?, until = ?, generated_until = ? WHERE id = ?")
+        .bind(newDate, until, addDays(s.generated_until, shift), s.id));
+      if (until) stmts.push(db.prepare("DELETE FROM meetups WHERE series_id = ? AND date > ?").bind(s.id, until));
+    }
+  }
+  for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
+  return c.json({ ok: true, changed: targets.length });
 });
 
 async function rsvp(db: D1Database, me: number, id: number, status: "yes" | "no") {
@@ -1136,20 +1245,41 @@ async function rsvp(db: D1Database, me: number, id: number, status: "yes" | "no"
     .run();
 }
 
+/** Zu- oder Absage, mit ?scope=following für diesen und alle folgenden Termine einer Reihe. */
+async function rsvpScoped(db: D1Database, me: number, id: number, status: "yes" | "no", scope: string | undefined) {
+  await rsvp(db, me, id, status);
+  if (scope !== "following") return;
+  const m = await db.prepare("SELECT series_id, date FROM meetups WHERE id = ?").bind(id).first<{ series_id: number | null; date: string }>();
+  if (m?.series_id == null) return;
+  const { results } = await db.prepare("SELECT id FROM meetups WHERE series_id = ? AND date > ?").bind(m.series_id, m.date).all<{ id: number }>();
+  for (const r of results) await rsvp(db, me, r.id, status).catch(() => {});
+}
+
 app.post("/meetups/:id/join", async (c) => {
-  await rsvp(c.env.DB, c.get("user").id, Number(c.req.param("id")), "yes");
+  await rsvpScoped(c.env.DB, c.get("user").id, Number(c.req.param("id")), "yes", c.req.query("scope"));
   return c.json({ ok: true });
 });
 
 app.delete("/meetups/:id/join", async (c) => {
-  await rsvp(c.env.DB, c.get("user").id, Number(c.req.param("id")), "no");
+  await rsvpScoped(c.env.DB, c.get("user").id, Number(c.req.param("id")), "no", c.req.query("scope"));
   return c.json({ ok: true });
 });
 
+/** Termin löschen. Bei einer Reihe mit ?scope=following auch alle folgenden, die Reihe endet dann davor. */
 app.delete("/meetups/:id", async (c) => {
-  const r = await c.env.DB.prepare("DELETE FROM meetups WHERE id = ? AND creator_id = ?").bind(Number(c.req.param("id")), c.get("user").id).run();
-  if (!r.meta.changes) throw new HttpError(404, "Nur wer den Termin angelegt hat, kann ihn löschen");
-  return c.json({ ok: true });
+  const db = c.env.DB;
+  const me = c.get("user").id;
+  const m = await db.prepare("SELECT * FROM meetups WHERE id = ? AND creator_id = ?").bind(Number(c.req.param("id")), me).first<MeetupRow>();
+  if (!m) throw new HttpError(404, "Nur wer den Termin angelegt hat, kann ihn löschen");
+  if (c.req.query("scope") === "following" && m.series_id != null) {
+    const r = await db.batch([
+      db.prepare("DELETE FROM meetups WHERE series_id = ? AND date >= ? AND creator_id = ?").bind(m.series_id, m.date, me),
+      db.prepare("UPDATE meetup_series SET until = ? WHERE id = ?").bind(addDays(m.date, -1), m.series_id),
+    ]);
+    return c.json({ ok: true, deleted: r[0]?.meta?.changes ?? null });
+  }
+  await db.prepare("DELETE FROM meetups WHERE id = ?").bind(m.id).run();
+  return c.json({ ok: true, deleted: 1 });
 });
 
 // ---------- Gemeinsame Kalender ----------
@@ -1403,6 +1533,9 @@ app.get("/challenges", async (c) => {
   });
 });
 
+// Stand der Datensicherung (nur Datum und Größe, keine Daten)
+app.get("/backup", async (c) => c.json(await backupStatus(c.env)));
+
 // Tagesplaner, Rekorde, Challenges mit Freunden, Körperwerte, Jahresrückblick, Plan-Generator, Export, ...
 const features = registerFeatures(app, { HttpError, body, str, date, numIn, friendIds, visibleOwners, usersById, push, today });
 
@@ -1412,8 +1545,11 @@ export default {
     // Alle 15 Minuten: Trainings-Erinnerungen. Stündlich: Garmin-Sync, danach Rekorde und Challenges.
     if (event.cron === REMINDER_CRON) {
       ctx.waitUntil(sendReminders(env, env.APP_ORIGIN).catch((e) => console.error("Erinnerungen", e)));
+      // Datensicherung: jeder Aufruf sichert ein Stück, nachts ist sie nach wenigen Aufrufen fertig
+      ctx.waitUntil(backupStep(env).then((r) => r !== "idle" && r !== "waiting" && console.log("Sicherung", r)).catch((e) => console.error("Sicherung", e)));
       return;
     }
     ctx.waitUntil(syncAll(env).then(() => syncStravaAll(env)).then(() => hourly(env, env.APP_ORIGIN, today())));
+    ctx.waitUntil(extendSeries(env.DB, today()).catch((e) => console.error("Terminreihen", e)));
   },
 } satisfies ExportedHandler<Env>;

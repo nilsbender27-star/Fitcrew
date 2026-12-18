@@ -107,6 +107,28 @@ export function Export() {
         {files.map(([k, l]) => <a key={k} className="pill" style={{ display: "inline-flex", alignItems: "center", textDecoration: "none" }} href={`/api/export/${k}.csv`} download>{l}</a>)}
       </div>
       <div className="small muted">CSV mit Semikolon, öffnet direkt in Excel oder Numbers.</div>
+      <BackupLine />
+    </div>
+  );
+}
+
+type BackupInfo =
+  | { enabled: false }
+  | { enabled: true; count: number; keepDays: number; last: { date: string; rows: number; bytes: number } | null; failed: { date: string; error: string } | null };
+
+/** Stand der nächtlichen Datensicherung der ganzen App. */
+function BackupLine() {
+  const { data } = useLoad<BackupInfo>("/backup");
+  if (!data) return null;
+  if (!data.enabled) return <div className="small muted">Datensicherung: noch nicht eingerichtet.</div>;
+  const mb = (b: number) => (b / 1024 / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 });
+  const when = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" });
+  return (
+    <div className="small muted">
+      {data.last
+        ? `🛟 Letzte Sicherung ${when(data.last.date)}: ${data.last.rows.toLocaleString("de-DE")} Zeilen, ${mb(data.last.bytes)} MB. Jede Nacht neu, ${data.keepDays} Tage aufgehoben.`
+        : "🛟 Die erste Sicherung läuft heute Nacht."}
+      {data.failed && <div className="err">Sicherung vom {when(data.failed.date)} hakt noch: {data.failed.error}</div>}
     </div>
   );
 }

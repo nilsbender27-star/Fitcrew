@@ -1,5 +1,7 @@
 export type Env = {
   DB: D1Database;
+  /** R2-Bucket für die tägliche Datensicherung. Fehlt er, wird nicht gesichert. */
+  BACKUP?: R2Bucket;
   ASSETS: Fetcher;
   ACCESS_TEAM_DOMAIN: string;
   ACCESS_AUD: string;

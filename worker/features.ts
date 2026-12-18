@@ -7,7 +7,10 @@ import {
   freeMinutes, fromMin, localParts, milestoneBadges, optimizeDay, sleepRhythm, toMin, weekStreak, yearReview,
   type Block, type ChallengeMetric, type Lift, type Prefer,
 } from "../shared/features";
-import { CHECKIN_QUESTIONS, SORE_AREAS, agenda, checkinHint, combineRecovery, trainingLoad, type Checkin } from "../shared/checkin";
+import {
+  ALCOHOL_OPTIONS, CAFFEINE_OPTIONS, CHECKIN_QUESTIONS, SORE_AREAS, agenda, checkinHint, checkinPatterns, combineRecovery, trainingLoad, weeklyAverages,
+  type Checkin, type HistoryDay,
+} from "../shared/checkin";
 import { GOALS, generatePlan, toCsv, type Goal } from "../shared/library";
 import { activeDays, addDays, leaderboard, recovery, streak, weekStart, type ActivityLite, type DailyMetrics } from "../shared/logic";
 import type { AppEnv, Env } from "./env";
@@ -52,17 +55,18 @@ function validTz(tz: string): boolean {
 
 // ---------- Check-in ----------
 
-type CheckinRow = Omit<Checkin, "sore_areas" | "sick"> & { sick: number; sore_areas: string };
+type CheckinRow = Omit<Checkin, "sore_areas" | "sick" | "caffeine_late"> & { sick: number; sore_areas: string; caffeine_late: number | null };
+const CHECKIN_COLS = "date, energy, sleep_feel, soreness, mood, stress, sick, sore_areas, note, alcohol, caffeine, caffeine_late";
 
 /** Check-in einer Person an einem Tag, oder null. */
 export async function checkinOf(db: D1Database, userId: number, day: string): Promise<Checkin | null> {
-  const r = await db.prepare("SELECT date, energy, sleep_feel, soreness, mood, stress, sick, sore_areas, note FROM daily_checkins WHERE user_id = ? AND date = ?").bind(userId, day).first<CheckinRow>();
+  const r = await db.prepare(`SELECT ${CHECKIN_COLS} FROM daily_checkins WHERE user_id = ? AND date = ?`).bind(userId, day).first<CheckinRow>();
   if (!r) return null;
   let areas: string[] = [];
   try {
     areas = JSON.parse(r.sore_areas);
   } catch { /* leer lassen */ }
-  return { ...r, sick: !!r.sick, sore_areas: Array.isArray(areas) ? areas : [] };
+  return { ...r, sick: !!r.sick, sore_areas: Array.isArray(areas) ? areas : [], caffeine_late: r.caffeine_late == null ? null : !!r.caffeine_late };
 }
 
 // ---------- Rekorde ----------
@@ -315,7 +319,7 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
       db.prepare("SELECT id, date, kind, title, detail, done, time, duration_min, template_id FROM sessions WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date, COALESCE(time, '99:99'), id")
         .bind(me, d, weekEnd).all<{ id: number; date: string; kind: string; title: string; detail: string | null; done: number; time: string | null; duration_min: number | null; template_id: number | null }>(),
       db.prepare(
-        `SELECT m.id, m.creator_id, m.date, m.time, m.end_time, m.kind, m.title, m.place FROM meetups m WHERE m.date >= ?1 AND m.date <= ?2
+        `SELECT m.id, m.creator_id, m.date, m.time, m.end_time, m.kind, m.title, m.place, m.series_id FROM meetups m WHERE m.date >= ?1 AND m.date <= ?2
          AND (m.creator_id = ?3 OR m.id IN (SELECT meetup_id FROM meetup_participants WHERE user_id = ?3 AND status IN ('yes', 'invited')))
          ORDER BY m.date, COALESCE(m.time, '00:00')`,
       ).bind(d, weekEnd, me).all<{ id: number; creator_id: number; date: string; time: string | null; end_time: string | null; kind: string; title: string; place: string | null }>(),
@@ -423,6 +427,8 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
       last,
       questions: CHECKIN_QUESTIONS,
       soreAreas: SORE_AREAS,
+      alcoholOptions: ALCOHOL_OPTIONS,
+      caffeineOptions: CAFFEINE_OPTIONS,
       readiness: { score: rec.score, label: rec.label, advice: rec.advice, device: rec.device, feel: rec.feel, factors: rec.factors },
       hint: checkinHint(rec, ci, todays),
       device: latest ? {
@@ -453,11 +459,17 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
     };
     const areas = Array.isArray(b.sore_areas) ? b.sore_areas.filter((a): a is string => (SORE_AREAS as readonly string[]).includes(String(a))) : [];
     const note = str(b.note, "Notiz", 300, false);
+    // Alkohol und Koffein sind freiwillig: leer bleibt NULL
+    const opt = (k: string, label: string, max: number) => (b[k] == null || b[k] === "" ? null : Math.round(numIn(b[k], label, 0, max)));
+    const alcohol = opt("alcohol", "Alkohol", 3);
+    const caffeine = opt("caffeine", "Koffein", 4);
+    const late = caffeine == null || caffeine === 0 || b.caffeine_late == null ? (caffeine === 0 ? 0 : null) : b.caffeine_late ? 1 : 0;
     const stmts = [c.env.DB.prepare(
-      `INSERT INTO daily_checkins (user_id, date, energy, sleep_feel, soreness, mood, stress, sick, sore_areas, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO daily_checkins (user_id, date, energy, sleep_feel, soreness, mood, stress, sick, sore_areas, note, alcohol, caffeine, caffeine_late) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (user_id, date) DO UPDATE SET energy = excluded.energy, sleep_feel = excluded.sleep_feel, soreness = excluded.soreness, mood = excluded.mood,
-         stress = excluded.stress, sick = excluded.sick, sore_areas = excluded.sore_areas, note = excluded.note, updated_at = datetime('now')`,
-    ).bind(me, d, v.energy, v.sleep_feel, v.soreness, v.mood, v.stress, b.sick ? 1 : 0, JSON.stringify(areas), note)];
+         stress = excluded.stress, sick = excluded.sick, sore_areas = excluded.sore_areas, note = excluded.note,
+         alcohol = excluded.alcohol, caffeine = excluded.caffeine, caffeine_late = excluded.caffeine_late, updated_at = datetime('now')`,
+    ).bind(me, d, v.energy, v.sleep_feel, v.soreness, v.mood, v.stress, b.sick ? 1 : 0, JSON.stringify(areas), note, alcohol, caffeine, late)];
     if (b.weight_kg != null && b.weight_kg !== "") {
       const kg = Math.round(numIn(b.weight_kg, "Gewicht", 20, 400) * 10) / 10;
       stmts.push(c.env.DB.prepare(
@@ -466,6 +478,40 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
     }
     await c.env.DB.batch(stmts);
     return c.json({ ok: true });
+  });
+
+  /** Check-in-Verlauf mit Werten der Uhr und den Mustern, die sich daraus ergeben. ?days=30 bis 365 */
+  app.get("/checkin/history", async (c) => {
+    const me = c.get("user").id;
+    const db = c.env.DB;
+    const days = Math.min(365, Math.max(14, Number(c.req.query("days") ?? 90) || 90));
+    const s = await settingsOf(db, me);
+    const to = localParts(new Date(), s.tz).date;
+    const from = addDays(to, -(days - 1));
+    const [{ results: cis }, { results: metrics }, { results: acts }] = await Promise.all([
+      db.prepare(`SELECT ${CHECKIN_COLS} FROM daily_checkins WHERE user_id = ? AND date >= ? ORDER BY date`).bind(me, from).all<CheckinRow>(),
+      db.prepare("SELECT date, sleep_s, sleep_score, hrv_avg, resting_hr FROM daily_metrics WHERE user_id = ? AND date >= ?").bind(me, from)
+        .all<{ date: string; sleep_s: number | null; sleep_score: number | null; hrv_avg: number | null; resting_hr: number | null }>(),
+      db.prepare("SELECT substr(start_time, 1, 10) AS day, SUM(COALESCE(duration_s, 0)) AS s FROM activities WHERE user_id = ? AND start_time >= ? AND type != 'walk' GROUP BY day")
+        .bind(me, addDays(from, -1)).all<{ day: string; s: number }>(),
+    ]);
+    const m = new Map(metrics.map((x) => [x.date, x]));
+    const trained = new Map(acts.map((a) => [a.day, Math.round(a.s / 60)]));
+    const list: HistoryDay[] = cis.map((r) => {
+      const x = m.get(r.date);
+      return {
+        date: r.date, energy: r.energy, sleep_feel: r.sleep_feel, soreness: r.soreness, mood: r.mood, stress: r.stress, sick: !!r.sick,
+        alcohol: r.alcohol ?? null, caffeine: r.caffeine ?? null, caffeine_late: r.caffeine_late == null ? null : !!r.caffeine_late,
+        sleep_s: x?.sleep_s ?? null, sleep_score: x?.sleep_score ?? null, hrv: x?.hrv_avg ?? null, resting_hr: x?.resting_hr ?? null,
+        train_prev_min: trained.get(addDays(r.date, -1)) ?? 0,
+      };
+    });
+    return c.json({
+      from, to, days: list,
+      patterns: checkinPatterns(list),
+      weeks: weeklyAverages(list, weekStart),
+      needMore: Math.max(0, 14 - list.length),
+    });
   });
 
   /** Uhrzeiten für Einheiten übernehmen, z. B. alle Vorschläge des Zeit-Optimierers. */
@@ -779,7 +825,7 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
     plan: { sql: "SELECT date, time, kind, title, detail, done, duration_min FROM sessions WHERE user_id = ? ORDER BY date, id", cols: ["date", "time", "kind", "title", "detail", "done", "duration_min"] },
     gesundheit: { sql: "SELECT * FROM daily_metrics WHERE user_id = ? ORDER BY date", cols: ["date", "steps", "resting_hr", "stress_avg", "body_battery_high", "body_battery_low", "hrv_avg", "sleep_s", "sleep_score", "deep_s", "light_s", "rem_s", "awake_s", "respiration"] },
     koerper: { sql: "SELECT date, weight_kg, body_fat_pct, waist_cm, chest_cm, hip_cm, arm_cm, thigh_cm, note FROM body_metrics WHERE user_id = ? ORDER BY date", cols: ["date", "weight_kg", "body_fat_pct", "waist_cm", "chest_cm", "hip_cm", "arm_cm", "thigh_cm", "note"] },
-    checkin: { sql: "SELECT date, energy, sleep_feel, soreness, mood, stress, sick, sore_areas, note FROM daily_checkins WHERE user_id = ? ORDER BY date", cols: ["date", "energy", "sleep_feel", "soreness", "mood", "stress", "sick", "sore_areas", "note"] },
+    checkin: { sql: "SELECT date, energy, sleep_feel, soreness, mood, stress, sick, sore_areas, alcohol, caffeine, caffeine_late, note FROM daily_checkins WHERE user_id = ? ORDER BY date", cols: ["date", "energy", "sleep_feel", "soreness", "mood", "stress", "sick", "sore_areas", "alcohol", "caffeine", "caffeine_late", "note"] },
     rekorde: { sql: "SELECT date, label, value, previous FROM personal_records WHERE user_id = ? ORDER BY date", cols: ["date", "label", "value", "previous"] },
   };
 

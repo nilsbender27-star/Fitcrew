@@ -64,3 +64,29 @@ describe("Was ansteht", () => {
     expect(a.map((x) => x.title)).toEqual(["Uni", "Lauf", "Mobility"]);
   });
 });
+
+describe("Check-in-Muster", async () => {
+  const { checkinPatterns, checkinHint } = await import("../shared/checkin");
+  const day = (i: number, over: Partial<import("../shared/checkin").HistoryDay> = {}) => ({
+    date: `2026-11-${String(i + 1).padStart(2, "0")}`, energy: 4, sleep_feel: 4, soreness: 2, mood: 4, stress: 2, sick: false,
+    alcohol: 0, caffeine: 1, caffeine_late: false, sleep_s: 7.5 * 3600, sleep_score: 80, hrv: 60, resting_hr: 50, train_prev_min: 30, ...over,
+  });
+  it("findet: nach wenig Schlaf ist die Energie niedrig", () => {
+    const days = Array.from({ length: 20 }, (_, i) => (i % 4 === 0 ? day(i, { sleep_s: 5.5 * 3600, energy: 2 }) : day(i)));
+    const p = checkinPatterns(days);
+    expect(p[0].text).toContain("Nach weniger als 6,5 h Schlaf liegt deine Energie im Schnitt bei 2,0 statt 4,0 (5 von 20 Tagen)");
+    expect(p[0].tone).toBe("bad");
+  });
+  it("findet Alkohol und HRV, aber nichts bei zu wenigen Tagen", () => {
+    const days = Array.from({ length: 20 }, (_, i) => (i % 5 === 0 ? day(i, { alcohol: 2, hrv: 45 }) : day(i)));
+    expect(checkinPatterns(days).some((p) => p.id === "alcohol-hrv")).toBe(true);
+    expect(checkinPatterns(days.slice(0, 6))).toEqual([]);
+  });
+  it("Alkohol gestern landet im Tageshinweis", () => {
+    const r = { score: 80, label: "gut", advice: "", factors: [] };
+    const ci = { date: "2026-12-18", energy: 4, sleep_feel: 3, soreness: 1, mood: 4, stress: 2, sick: false, sore_areas: [], alcohol: 3 };
+    const h = checkinHint(r, ci, [{ kind: "run", title: "Intervalle" }]);
+    expect(h.text).toContain("Alkohol gestern");
+    expect(h.tone).not.toBe("hard");
+  });
+});
