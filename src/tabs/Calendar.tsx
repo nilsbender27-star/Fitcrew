@@ -10,7 +10,7 @@ const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const fromMin = (m: number) => `${String(Math.floor(Math.min(m, 1439) / 60)).padStart(2, "0")}:${String(Math.min(m, 1439) % 60).padStart(2, "0")}`;
 
 type Status = "invited" | "yes" | "no";
-type Item = {
+export type Item = {
   type: "event" | "session"; id: number; ownerId: number; owner: string; date: string; start: string | null; end: string | null;
   title: string; kind: string; mine: boolean; busy: boolean;
   place?: string | null; note?: string | null; calendarId?: number | null; calendarName?: string | null; myStatus?: Status | null; canJoin?: boolean;
@@ -123,6 +123,7 @@ function CalendarMonth({ notify, cal, calendars }: TabProps & { cal: string; cal
 }
 
 function ItemCard({ i, color, notify, reload, onEdit }: { i: Item; color: string; notify: Notify; reload: () => void; onEdit: () => void }) {
+  const [editSession, setEditSession] = useState(false);
   const going = i.participants?.filter((p) => p.status === "yes").map((p) => p.name) ?? [];
   const invited = i.participants?.filter((p) => p.status === "invited").map((p) => p.name) ?? [];
   const declined = i.participants?.filter((p) => p.status === "no").map((p) => p.name) ?? [];
@@ -135,14 +136,15 @@ function ItemCard({ i, color, notify, reload, onEdit }: { i: Item; color: string
           </div>
           <div style={{ fontWeight: 600, fontSize: 15, opacity: i.busy ? 0.7 : 1 }}>{i.title}{i.done ? " ✓" : ""}</div>
         </div>
-        {i.type === "event" && i.mine && (
+        {i.mine && (
           <div className="row" style={{ gap: 6 }}>
-            <button className="btn ghost small" onClick={onEdit}>Ändern</button>
-            <button className="btn danger small" aria-label="Termin löschen"
-              onClick={() => confirm("Termin für alle löschen?") && attempt(() => api(`/meetups/${i.id}`, { method: "DELETE" }), notify, reload, "Termin gelöscht")}>×</button>
+            <button className="btn ghost small" onClick={i.type === "event" ? onEdit : () => setEditSession(!editSession)}>Ändern</button>
+            <button className="btn danger small" aria-label={i.type === "event" ? "Termin löschen" : "Einheit löschen"}
+              onClick={() => deleteItem(i, notify, reload)}>Löschen</button>
           </div>
         )}
       </div>
+      {editSession && <SessionForm s={{ id: i.id, date: i.date, title: i.title, time: i.start, end: i.end, detail: i.note ?? null }} notify={notify} onDone={(changed) => (setEditSession(false), changed && reload())} />}
       {i.place && <div className="small">📍 {i.place}</div>}
       {i.note && <div className="small muted">{i.note}</div>}
       {i.type === "event" && !i.busy && (
@@ -164,6 +166,53 @@ function ItemCard({ i, color, notify, reload, onEdit }: { i: Item; color: string
         </div>
       )}
     </div>
+  );
+}
+
+/** Termin oder Trainingseinheit löschen, nach Rückfrage. */
+export function deleteItem(i: { type: "event" | "session"; id: number; title: string; participants?: unknown[] }, notify: Notify, after: () => void) {
+  if (i.type === "event") {
+    const others = (i.participants?.length ?? 1) > 1;
+    if (confirm(others ? `„${i.title}“ löschen? Er verschwindet auch bei allen Eingeladenen.` : `„${i.title}“ löschen?`))
+      attempt(() => api(`/meetups/${i.id}`, { method: "DELETE" }), notify, after, "Termin gelöscht");
+  } else if (confirm(`Einheit „${i.title}“ aus dem Plan löschen?`)) {
+    attempt(() => api(`/sessions/${i.id}`, { method: "DELETE" }), notify, after, "Einheit gelöscht");
+  }
+}
+
+/** Trainingseinheit aus dem Plan ändern: Titel, Tag, Uhrzeit, Dauer, Details. */
+export function SessionForm({ s, notify, onDone }: {
+  s: { id: number; date: string; title: string; time: string | null; end: string | null; detail: string | null }; notify: Notify; onDone: (changed: boolean) => void;
+}) {
+  const [f, setF] = useState({
+    title: s.title, date: s.date, time: s.time ?? "", detail: s.detail ?? "",
+    duration: s.time && s.end ? String(Math.max(5, toMin(s.end) - toMin(s.time))) : "",
+  });
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    attempt(() => api(`/sessions/${s.id}`, {
+      method: "PATCH",
+      body: { title: f.title.trim() || s.title, date: f.date, time: f.time || null, detail: f.detail, ...(f.duration ? { durationMin: Number(f.duration) } : {}) },
+    }), notify, () => onDone(true), "Einheit geändert");
+  };
+  return (
+    <form className="card hl" onSubmit={save}>
+      <div style={{ fontWeight: 600, fontSize: 14 }}>Einheit ändern</div>
+      <label className="field">Titel<input className="input" value={f.title} onChange={set("title")} maxLength={120} /></label>
+      <div className="grid2">
+        <label className="field">Tag<input className="input" type="date" required value={f.date} onChange={set("date")} /></label>
+        <label className="field">Uhrzeit<input className="input" type="time" value={f.time} onChange={set("time")} /></label>
+      </div>
+      <div className="grid2">
+        <label className="field">Dauer (min)<input className="input" type="number" min={5} max={600} value={f.duration} onChange={set("duration")} placeholder="optional" /></label>
+        <label className="field">Details<input className="input" value={f.detail} onChange={set("detail")} maxLength={300} placeholder="optional" /></label>
+      </div>
+      <div className="grid2">
+        <button type="button" className="btn ghost" onClick={() => onDone(false)}>Abbrechen</button>
+        <button className="btn">Speichern</button>
+      </div>
+    </form>
   );
 }
 
