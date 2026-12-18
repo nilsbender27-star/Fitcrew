@@ -417,11 +417,14 @@ app.get("/feed", async (c) => {
   const me = c.get("user").id;
   const db = c.env.DB;
   const owners = await visibleOwners(db, me, "activities");
-  const since = addDays(today(), -30);
-  const { results: acts } = await db
-    .prepare(`SELECT * FROM activities WHERE user_id IN (${inList(owners)}) AND start_time >= ? AND (owner_only = 0 OR user_id = ?) ORDER BY start_time DESC LIMIT 60`)
-    .bind(...owners, since, me)
+  // Neueste zuerst, ohne Zeitgrenze. „Mehr laden“ in der App erhöht limit.
+  const limit = Math.min(Math.max(Number(c.req.query("limit")) || 20, 1), 200);
+  const { results: rows } = await db
+    .prepare(`SELECT * FROM activities WHERE user_id IN (${inList(owners)}) AND (owner_only = 0 OR user_id = ?) ORDER BY start_time DESC LIMIT ?`)
+    .bind(...owners, me, limit + 1)
     .all<ActivityRow>();
+  const hasMore = rows.length > limit;
+  const acts = rows.slice(0, limit);
   const ids = acts.map((a) => a.id);
   const users = await usersById(db, owners);
   let reactions: { activity_id: number; user_id: number; kind: string }[] = [];
@@ -458,6 +461,7 @@ app.get("/feed", async (c) => {
           topHm: topHm && topHm.value > 0 ? { name: nameOf(topHm.user_id), hm: Math.round(topHm.value) } : null,
         }
       : null,
+    more: hasMore,
     activities: acts.map((a) => ({
       id: a.id,
       user: { id: a.user_id, name: nameOf(a.user_id) },
