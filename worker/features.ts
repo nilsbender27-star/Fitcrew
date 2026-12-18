@@ -12,6 +12,7 @@ import { GOALS, generatePlan, toCsv, type Goal } from "../shared/library";
 import { activeDays, addDays, leaderboard, recovery, streak, weekStart, type ActivityLite, type DailyMetrics } from "../shared/logic";
 import type { AppEnv, Env } from "./env";
 import { notifyUser, pushEnabled, type PushMessage } from "./push";
+import { calendarScope } from "./calendars";
 
 type Ctx = { env: Env; req: { url: string }; executionCtx: { waitUntil(p: Promise<unknown>): void } };
 export type Helpers = {
@@ -320,6 +321,30 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
       ).bind(d, weekEnd, me).all<{ id: number; creator_id: number; date: string; time: string | null; end_time: string | null; kind: string; title: string; place: string | null }>(),
       db.prepare("SELECT * FROM daily_metrics WHERE user_id = ? AND date >= ? ORDER BY date").bind(me, addDays(local.date, -21)).all<DailyMetrics>(),
     ]);
+    // Was die anderen im gewählten gemeinsamen Kalender an diesem Tag planen (blockiert meine Zeit nicht)
+    const scope = await calendarScope(db, me, c.req.query("cal"));
+    const shared: { type: "event" | "session"; id: number; owner: string; time: string | null; end_time: string | null; kind: string; title: string; place: string | null; calendar: string | null }[] = [];
+    if (scope.shown.length) {
+      const cl = scope.shown.map(() => "?").join(",");
+      const { results: ev } = await db.prepare(
+        `SELECT m.id, m.creator_id, m.time, m.end_time, m.kind, m.title, m.place, c.name AS calendar FROM meetups m JOIN calendars c ON c.id = m.calendar_id
+         WHERE m.date = ? AND m.calendar_id IN (${cl}) AND m.creator_id != ?
+         AND m.id NOT IN (SELECT meetup_id FROM meetup_participants WHERE user_id = ? AND status IN ('yes', 'invited'))
+         ORDER BY COALESCE(m.time, '00:00')`,
+      ).bind(d, ...scope.shown, me, me).all<{ id: number; creator_id: number; time: string | null; end_time: string | null; kind: string; title: string; place: string | null; calendar: string }>();
+      const planOk = new Set(await visibleOwners(db, me, "plan"));
+      const owners = scope.members.filter((id) => planOk.has(id));
+      const { results: ss } = owners.length
+        ? await db.prepare(`SELECT id, user_id, time, duration_min, kind, title FROM sessions WHERE date = ? AND kind != 'rest' AND user_id IN (${owners.map(() => "?").join(",")})`)
+          .bind(d, ...owners).all<{ id: number; user_id: number; time: string | null; duration_min: number | null; kind: string; title: string }>()
+        : { results: [] as { id: number; user_id: number; time: string | null; duration_min: number | null; kind: string; title: string }[] };
+      const names = await usersById(db, [...new Set([...ev.map((e) => e.creator_id), ...ss.map((x) => x.user_id)])]);
+      for (const e of ev) shared.push({ type: "event", id: e.id, owner: names.get(e.creator_id)?.name ?? "?", time: e.time, end_time: e.end_time, kind: e.kind, title: e.title, place: e.place, calendar: e.calendar });
+      for (const x of ss) {
+        const end = x.time ? fromMin(Math.min(toMin(x.time) + (x.duration_min ?? DEFAULT_DURATION[x.kind] ?? 60), 1439)) : null;
+        shared.push({ type: "session", id: x.id, owner: names.get(x.user_id)?.name ?? "?", time: x.time, end_time: end, kind: x.kind, title: x.title, place: null, calendar: null });
+      }
+    }
     const rhythm = sleepRhythm(metrics.slice(-14), s.tz);
     const dayStart = Math.max(toMin(s.day_start), rhythm.wake != null ? rhythm.wake + 30 : 0);
     const dayEnd = Math.min(toMin(s.day_end), rhythm.bed != null ? rhythm.bed - 60 : 24 * 60);
@@ -354,6 +379,7 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
       rhythm: { wake: rhythm.wake != null ? fromMin(rhythm.wake) : null, bed: rhythm.bed != null ? fromMin(rhythm.bed) : null },
       sessions: todays.map((x) => ({ ...x, duration_min: x.duration_min ?? DEFAULT_DURATION[x.kind] ?? 60 })),
       events: meetups.filter((m) => m.date === d).map((m) => ({ ...m, mine: m.creator_id === me })),
+      shared,
       suggestions,
       hint: d === local.date ? { ...checkinHint(rec, ci, todays), score: rec.score, factors: rec.factors } : null,
       steps: d === local.date ? latest?.steps ?? null : null,

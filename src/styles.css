@@ -154,6 +154,7 @@ textarea.input { padding: 10px 12px; min-height: 70px; }
 .tl-body.free { background: transparent; border: 1px dashed var(--line); border-left-width: 1px; }
 .tl-body.train { border-left-color: var(--accent); }
 .tl-body.event { border-left-color: var(--blue); }
+.tl-body.other { border-left-color: var(--orange); opacity: 0.85; }
 .tl-body.sugg { border: 1px dashed var(--accent); border-left-width: 4px; }
 .hint-hard { border-left: 4px solid var(--green); }
 .hint-easy { border-left: 4px solid var(--accent); }

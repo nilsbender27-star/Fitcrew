@@ -4,6 +4,7 @@ import { Loading, TYPE_LABEL, useLoad } from "../util";
 import { addDays } from "../../shared/logic";
 import { fmtDate } from "../ui";
 import { EventForm } from "./Calendar";
+import type { Calendars } from "./CalendarShare";
 import { askLocation, forgetLocation, runWeather, savedLocation, searchPlace, type RunWeather } from "../weather";
 
 type Session = { id: number; date: string; kind: string; title: string; detail: string | null; done: number; time: string | null; duration_min: number };
@@ -14,6 +15,7 @@ export type DayData = {
   settings: { day_start: string; day_end: string; prefer: string; tz: string };
   window: { start: string; end: string }; rhythm: { wake: string | null; bed: string | null };
   sessions: Session[]; events: Event[]; suggestions: Sugg[];
+  shared?: { type: "event" | "session"; id: number; owner: string; time: string | null; end_time: string | null; kind: string; title: string; place: string | null; calendar: string | null }[];
   hint: { tone: string; title: string; text: string; score: number | null } | null;
   week: { date: string; freeMin: number; sessions: number }[];
   moveTip: { date: string; freeMin: number; sessionIds: number[] } | null;
@@ -38,13 +40,12 @@ export function HintCard({ hint }: { hint: DayData["hint"] }) {
   );
 }
 
-export default function DayPlanner({ notify }: { notify: (m: string) => void }) {
+export default function DayPlanner({ notify, cal = "all", calendars = null }: { notify: (m: string) => void; cal?: string; calendars?: Calendars | null }) {
   const [date, setDate] = useState<string | null>(null);
-  const { data, error, reload } = useLoad<DayData>(`/day${date ? `?date=${date}` : ""}`);
+  const { data, error, reload } = useLoad<DayData>(`/day?cal=${cal}${date ? `&date=${date}` : ""}`);
   const [settings, setSettings] = useState(false);
   // Neuer Termin direkt im Tagesplaner, auch durch Tippen auf eine freie Lücke
   const [form, setForm] = useState<{ start: string; end: string } | null>(null);
-  const friends = useLoad<{ friends: { id: number; name: string }[] }>(form ? "/friends" : null).data?.friends ?? [];
   const run = async (fn: () => Promise<unknown>, msg?: string) => {
     try {
       await fn();
@@ -60,7 +61,7 @@ export default function DayPlanner({ notify }: { notify: (m: string) => void }) 
   const planned = sugg.map((s) => ({ s, session: data.sessions.find((x) => x.id === s.sessionId)! })).filter((x) => x.session);
 
   // Zeitachse: Termine, Einheiten mit Uhrzeit, Vorschläge und freie Lücken
-  type Row = { start: number; end: number; kind: "event" | "train" | "sugg" | "free"; node: React.ReactNode };
+  type Row = { start: number; end: number; kind: "event" | "train" | "sugg" | "free" | "other"; node: React.ReactNode };
   const rows: Row[] = [];
   for (const e of data.events.filter((e) => e.time)) {
     rows.push({
@@ -116,6 +117,15 @@ export default function DayPlanner({ notify }: { notify: (m: string) => void }) 
   }
   if (w1 - cur >= 45) withFree.push(freeRow(cur, w1));
 
+  // Was die anderen im gemeinsamen Kalender planen: steht dabei, blockiert aber nicht meine freie Zeit
+  const others = data.shared ?? [];
+  for (const o of others.filter((o) => o.time)) {
+    withFree.push({
+      start: toMin(o.time!), end: o.end_time ? toMin(o.end_time) : toMin(o.time!) + 60, kind: "other",
+      node: <><div style={{ fontWeight: 600 }}>{o.owner}: {o.title}</div><div className="small muted">{[o.end_time ? `${o.time}–${o.end_time}` : `${o.time} Uhr`, TYPE_LABEL[o.kind], o.place, o.calendar ? `📅 ${o.calendar}` : o.type === "session" ? "aus dem Plan" : null].filter(Boolean).join(" · ")}</div></>,
+    });
+  }
+  withFree.sort((a, b) => a.start - b.start || (a.kind === "free" ? 1 : 0) - (b.kind === "free" ? 1 : 0));
   const untimed = data.sessions.filter((s) => !s.time);
   const noSlot = data.suggestions.filter((s) => !s.start);
 
@@ -154,7 +164,7 @@ export default function DayPlanner({ notify }: { notify: (m: string) => void }) 
         <button className="btn small" onClick={() => setForm(form ? null : { start: "18:00", end: "19:00" })}>+ Termin</button>
       </div>
       {form && (
-        <EventForm key={form.start} date={d} time={form} friends={friends} notify={notify} onDone={(changed) => (setForm(null), changed && reload())} />
+        <EventForm key={form.start} date={d} time={form} cal={cal} calendars={calendars} notify={notify} onDone={(changed) => (setForm(null), changed && reload())} />
       )}
 
       {allDay.map((e) => (
@@ -164,8 +174,15 @@ export default function DayPlanner({ notify }: { notify: (m: string) => void }) 
         </div>
       ))}
 
+      {others.filter((o) => !o.time).map((o) => (
+        <div key={o.type + o.id} className="tl-body other" style={{ flex: "none" }}>
+          <div style={{ fontWeight: 600 }}>{o.owner}: {o.title}</div>
+          <div className="small muted">{["ganztägig", TYPE_LABEL[o.kind], o.place, o.calendar ? `📅 ${o.calendar}` : o.type === "session" ? "aus dem Plan" : null].filter(Boolean).join(" · ")}</div>
+        </div>
+      ))}
+
       <div className="timeline">
-        {withFree.length === 0 && untimed.length === 0 && allDay.length === 0 && <div className="empty">Für diesen Tag ist nichts geplant.</div>}
+        {withFree.length === 0 && untimed.length === 0 && allDay.length === 0 && others.length === 0 && <div className="empty">Für diesen Tag ist nichts geplant.</div>}
         {withFree.map((r, i) => (
           <div key={i} className="tl-item">
             <div className="tl-time">{fromMin(r.start)}</div>

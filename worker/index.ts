@@ -14,6 +14,7 @@ import { checkinHint, combineRecovery } from "../shared/checkin";
 import { StravaError, authorizeUrl, backfillStrava, connect as connectStrava, disconnect as disconnectStrava, stravaEnabled, syncStravaAll, syncStravaUser } from "./strava";
 import { hookStatements, newHookToken, parseHookBody, sha256Hex } from "./healthHook";
 import { LIBRARY, pausedBy } from "../shared/library";
+import { calendarScope, memberCalendars, scopeWhere } from "./calendars";
 import { canonicalName } from "../shared/features";
 
 const app = new Hono<AppEnv>().basePath("/api");
@@ -933,24 +934,23 @@ app.post("/templates/:id/start", async (c) => {
   return c.json({ sessionId: s!.id, date: d, kind: t.kind, existing: false, skipped });
 });
 
-// ---------- Gemeinsamer Kalender ----------
-// Termine liegen in der Tabelle meetups. Sichtbarkeit pro Termin:
-//   friends: Freunde sehen alles und können mitmachen
-//   busy:    Freunde sehen nur „belegt“ zur Uhrzeit
-//   private: nur ich und wen ich einlade
+// ---------- Kalender ----------
+// Termine liegen in der Tabelle meetups.
+//   ohne Kalender (calendar_id NULL): mein eigener Kalender, sehen nur ich und wen ich zum Termin einlade
+//   mit Kalender: gemeinsamer Kalender, alle Mitglieder sehen den Termin und können mitmachen
+// Freunde sehen Termine nicht mehr automatisch. In einen gemeinsamen Kalender kommt man nur per Einladung.
 // Eingeladene sehen einen Termin immer ganz.
 
 const MEETUP_KINDS = ["run", "strength", "ride", "swim", "mobility", "walk", "hike", "appointment", "work", "social", "other"];
-const VISIBILITIES = ["friends", "busy", "private"] as const;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
-type Visibility = (typeof VISIBILITIES)[number];
 
 type MeetupRow = {
   id: number; creator_id: number; date: string; time: string | null; end_time: string | null; kind: string; title: string;
-  place: string | null; note: string | null; visibility: Visibility;
+  place: string | null; note: string | null; calendar_id: number | null;
 };
 type PartRow = { meetup_id: number; user_id: number; status: "invited" | "yes" | "no" };
+type CalRow = { id: number; owner_id: number; name: string };
 
 function time(v: unknown, field = "Uhrzeit"): string | null {
   if (v == null || v === "") return null;
@@ -970,37 +970,27 @@ async function participantsOf(db: D1Database, ids: number[]): Promise<PartRow[]>
   return (await db.prepare(`SELECT meetup_id, user_id, status FROM meetup_participants WHERE meetup_id IN (${inList(ids)})`).bind(...ids).all<PartRow>()).results;
 }
 
-/** Wie `me` einen Termin sieht: ganz, nur als „belegt“ oder gar nicht. */
-function access(m: MeetupRow, me: number, friends: number[], parts: PartRow[]): "full" | "busy" | null {
-  if (m.creator_id === me || parts.some((p) => p.meetup_id === m.id && p.user_id === me)) return "full";
-  if (!friends.includes(m.creator_id)) return null;
-  return m.visibility === "friends" ? "full" : m.visibility === "busy" ? "busy" : null;
+/** Darf `me` den Termin sehen: angelegt, eingeladen oder Mitglied im Kalender des Termins. */
+function canSeeMeetup(m: MeetupRow, me: number, memberOf: number[], parts: PartRow[]): boolean {
+  return m.creator_id === me || parts.some((p) => p.meetup_id === m.id && p.user_id === me) || (m.calendar_id != null && memberOf.includes(m.calendar_id));
 }
 
-function meetupOut(m: MeetupRow, me: number, friends: number[], parts: PartRow[], names: Map<number, { name: string }>) {
-  const how = access(m, me, friends, parts);
-  if (!how) return null;
-  const base = { type: "event" as const, id: m.id, ownerId: m.creator_id, owner: names.get(m.creator_id)?.name ?? "?", date: m.date, start: m.time, end: m.end_time, mine: m.creator_id === me };
-  if (how === "busy") return { ...base, busy: true, title: "Belegt", kind: "other" };
+function meetupOut(m: MeetupRow, me: number, memberOf: number[], parts: PartRow[], names: Map<number, { name: string }>, cals: Map<number, string>) {
   const mineParts = parts.filter((p) => p.meetup_id === m.id && p.user_id !== m.creator_id);
-  const known = (id: number) => id === me || friends.includes(id);
   const myStatus = m.creator_id === me ? "yes" : mineParts.find((p) => p.user_id === me)?.status ?? null;
+  const inCal = m.calendar_id != null && memberOf.includes(m.calendar_id);
   return {
-    ...base,
-    busy: false,
-    title: m.title,
-    kind: m.kind,
-    place: m.place,
-    note: m.note,
-    visibility: m.visibility,
+    type: "event" as const, id: m.id, ownerId: m.creator_id, owner: names.get(m.creator_id)?.name ?? "?", date: m.date, start: m.time, end: m.end_time,
+    mine: m.creator_id === me, busy: false,
+    title: m.title, kind: m.kind, place: m.place, note: m.note,
+    calendarId: m.calendar_id, calendarName: m.calendar_id != null ? cals.get(m.calendar_id) ?? null : null,
     myStatus,
-    // Wer kann mitmachen: alle Freunde bei "friends", sonst nur Eingeladene
-    canJoin: m.creator_id !== me && (m.visibility === "friends" || myStatus !== null),
+    canJoin: m.creator_id !== me && (inCal || myStatus !== null),
     participants: [
       { id: m.creator_id, name: names.get(m.creator_id)?.name ?? "?", status: "yes" },
-      ...mineParts.filter((p) => known(p.user_id)).map((p) => ({ id: p.user_id, name: names.get(p.user_id)?.name ?? "?", status: p.status })),
+      ...mineParts.map((p) => ({ id: p.user_id, name: names.get(p.user_id)?.name ?? "?", status: p.status })),
     ],
-    others: mineParts.filter((p) => !known(p.user_id) && p.status === "yes").length,
+    others: 0,
   };
 }
 
@@ -1011,35 +1001,43 @@ const sessionEnd = (t: string, min: number) => {
   return `${String(Math.floor(e / 60)).padStart(2, "0")}:${String(e % 60).padStart(2, "0")}`;
 };
 
-/** Kalender von mir und meinen Freunden: Termine und (wo der Plan geteilt ist) Trainingseinheiten. */
+async function calendarNames(db: D1Database, ids: number[]): Promise<Map<number, string>> {
+  const u = [...new Set(ids)];
+  if (!u.length) return new Map();
+  const { results } = await db.prepare(`SELECT id, name FROM calendars WHERE id IN (${inList(u)})`).bind(...u).all<{ id: number; name: string }>();
+  return new Map(results.map((r) => [r.id, r.name]));
+}
+
+/** Termine und Trainingseinheiten im gewählten Kalender: ?cal=all (Standard), me oder eine Kalender-ID. */
 app.get("/calendar", async (c) => {
   const me = c.get("user").id;
   const db = c.env.DB;
   const from = date(c.req.query("from") ?? today(), "Von");
   const to = date(c.req.query("to") ?? addDays(from, 41), "Bis");
   if (to < from || to > addDays(from, 62)) throw new HttpError(400, "Zeitraum ist zu lang");
-  const friends = await friendIds(db, me);
-  const owners = [me, ...friends];
+  const scope = await calendarScope(db, me, c.req.query("cal"));
+  const where = scopeWhere(scope, me, 3);
   const { results: rows } = await db
-    .prepare(
-      `SELECT * FROM meetups WHERE date >= ?1 AND date <= ?2
-       AND (creator_id IN (${owners.map((_, i) => `?${i + 4}`).join(",")}) OR id IN (SELECT meetup_id FROM meetup_participants WHERE user_id = ?3))
-       ORDER BY date, COALESCE(time, '00:00'), id LIMIT 500`,
-    )
-    .bind(from, to, me, ...owners)
+    .prepare(`SELECT * FROM meetups m WHERE m.date >= ?1 AND m.date <= ?2 AND ${where.sql} ORDER BY m.date, COALESCE(m.time, '00:00'), m.id LIMIT 500`)
+    .bind(from, to, ...where.args)
     .all<MeetupRow>();
   const parts = await participantsOf(db, rows.map((m) => m.id));
-  const planOwners = await visibleOwners(db, me, "plan");
+  // Trainingseinheiten: meine immer, die der anderen Mitglieder, wenn sie mir ihren Plan zeigen
+  const planOk = new Set(await visibleOwners(db, me, "plan"));
+  const sessionOwners = [me, ...scope.members.filter((id) => planOk.has(id))];
   const { results: sessions } = await db
-    .prepare(`SELECT id, user_id, date, kind, title, detail, done, time, duration_min FROM sessions WHERE user_id IN (${inList(planOwners)}) AND date >= ? AND date <= ? AND kind != 'rest' ORDER BY date, id`)
-    .bind(...planOwners, from, to)
+    .prepare(`SELECT id, user_id, date, kind, title, detail, done, time, duration_min FROM sessions WHERE user_id IN (${inList(sessionOwners)}) AND date >= ? AND date <= ? AND kind != 'rest' ORDER BY date, id`)
+    .bind(...sessionOwners, from, to)
     .all<SessionCal>();
-  const names = await usersById(db, [...new Set([...owners, ...rows.map((m) => m.creator_id), ...parts.map((p) => p.user_id)])]);
-  const events = rows.map((m) => meetupOut(m, me, friends, parts, names)).filter((x) => x !== null);
+  const people = [me, ...scope.members];
+  const names = await usersById(db, [...new Set([...people, ...rows.map((m) => m.creator_id), ...parts.map((p) => p.user_id)])]);
+  const cals = await calendarNames(db, rows.flatMap((m) => (m.calendar_id != null ? [m.calendar_id] : [])));
+  const events = rows.filter((m) => canSeeMeetup(m, me, scope.memberOf, parts)).map((m) => meetupOut(m, me, scope.memberOf, parts, names, cals));
+  const extra = [...new Set(events.map((e) => e.ownerId))].filter((id) => !people.includes(id));
   return c.json({
     from,
     to,
-    people: owners.map((id) => ({ id, name: names.get(id)?.name ?? "?", me: id === me })),
+    people: [...people, ...extra].map((id) => ({ id, name: names.get(id)?.name ?? "?", me: id === me })),
     items: [
       ...events,
       ...sessions.map((s) => ({
@@ -1052,6 +1050,33 @@ app.get("/calendar", async (c) => {
   });
 });
 
+/** Wen ich zu einem Termin einladen darf: Freunde und Leute aus meinen gemeinsamen Kalendern. */
+async function invitable(db: D1Database, me: number): Promise<number[]> {
+  const friends = await friendIds(db, me);
+  const { results } = await db
+    .prepare("SELECT DISTINCT user_id FROM calendar_members WHERE status = 'member' AND user_id != ?1 AND calendar_id IN (SELECT calendar_id FROM calendar_members WHERE user_id = ?1 AND status = 'member')")
+    .bind(me)
+    .all<{ user_id: number }>();
+  return [...new Set([...friends, ...results.map((r) => r.user_id)])];
+}
+
+async function inviteList(db: D1Database, me: number, raw: unknown): Promise<number[]> {
+  if (!Array.isArray(raw)) return [];
+  const ids = [...new Set(raw.map(Number))].filter((id) => id !== me);
+  if (!ids.length) return [];
+  const ok = await invitable(db, me);
+  if (ids.some((id) => !ok.includes(id))) throw new HttpError(400, "Einladen kannst du nur Freunde und Leute aus deinen Kalendern");
+  return ids;
+}
+
+/** Kalender-ID aus der Anfrage: null = eigener Kalender, sonst muss ich Mitglied sein. */
+async function calendarParam(db: D1Database, me: number, v: unknown): Promise<number | null> {
+  if (v == null || v === "" || v === "me") return null;
+  const id = Number(v);
+  if (!(await memberCalendars(db, me)).includes(id)) throw new HttpError(403, "In diesem Kalender bist du nicht dabei");
+  return id;
+}
+
 app.post("/meetups", async (c) => {
   const b = await body(c);
   const me = c.get("user").id;
@@ -1059,26 +1084,17 @@ app.post("/meetups", async (c) => {
   const d = date(b.date);
   if (d < addDays(today(), -1)) throw new HttpError(400, "Der Termin liegt in der Vergangenheit");
   const [start, end] = timeRange(time(b.time), time(b.endTime, "Ende"));
-  const visibility = VISIBILITIES.includes(b.visibility as Visibility) ? (b.visibility as Visibility) : "friends";
+  const calendarId = await calendarParam(db, me, b.calendarId);
   const invite = await inviteList(db, me, b.inviteIds);
   const kind = MEETUP_KINDS.includes(String(b.kind)) ? String(b.kind) : "other";
-  const m = await db.prepare("INSERT INTO meetups (creator_id, date, time, end_time, kind, title, place, note, visibility) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
-    .bind(me, d, start, end, kind, str(b.title, "Titel", 120), str(b.place, "Ort", 120, false), str(b.note, "Notiz", 300, false), visibility)
+  const m = await db.prepare("INSERT INTO meetups (creator_id, date, time, end_time, kind, title, place, note, visibility, calendar_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'private', ?) RETURNING id")
+    .bind(me, d, start, end, kind, str(b.title, "Titel", 120), str(b.place, "Ort", 120, false), str(b.note, "Notiz", 300, false), calendarId)
     .first<{ id: number }>();
   if (invite.length) await db.batch(invite.map((id) => db.prepare("INSERT INTO meetup_participants (meetup_id, user_id, status) VALUES (?, ?, 'invited')").bind(m!.id, id)));
   const when = new Date(d + "T12:00:00").toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "numeric" }) + (start ? `, ${start} Uhr` : "");
   for (const id of invite) push(c, id, { title: `${c.get("user").name} lädt dich ein`, body: `${String(b.title).slice(0, 80)} am ${when}`, url: "/#cal", tag: `m-${m!.id}` });
   return c.json({ id: m!.id });
 });
-
-async function inviteList(db: D1Database, me: number, raw: unknown): Promise<number[]> {
-  if (!Array.isArray(raw)) return [];
-  const ids = [...new Set(raw.map(Number))].filter((id) => id !== me);
-  if (!ids.length) return [];
-  const friends = await friendIds(db, me);
-  if (ids.some((id) => !friends.includes(id))) throw new HttpError(400, "Einladen kannst du nur Freunde");
-  return ids;
-}
 
 app.patch("/meetups/:id", async (c) => {
   const b = await body(c);
@@ -1087,15 +1103,15 @@ app.patch("/meetups/:id", async (c) => {
   const m = await db.prepare("SELECT * FROM meetups WHERE id = ? AND creator_id = ?").bind(Number(c.req.param("id")), me).first<MeetupRow>();
   if (!m) throw new HttpError(404, "Nur wer den Termin angelegt hat, kann ihn ändern");
   const [start, end] = timeRange("time" in b ? time(b.time) : m.time, "endTime" in b ? time(b.endTime, "Ende") : "time" in b ? null : m.end_time);
-  const visibility = VISIBILITIES.includes(b.visibility as Visibility) ? (b.visibility as Visibility) : m.visibility;
+  const calendarId = "calendarId" in b ? await calendarParam(db, me, b.calendarId) : m.calendar_id;
   const stmts = [
-    db.prepare("UPDATE meetups SET date = ?, time = ?, end_time = ?, kind = ?, title = ?, place = ?, note = ?, visibility = ? WHERE id = ?").bind(
+    db.prepare("UPDATE meetups SET date = ?, time = ?, end_time = ?, kind = ?, title = ?, place = ?, note = ?, calendar_id = ? WHERE id = ?").bind(
       "date" in b ? date(b.date) : m.date, start, end,
       "kind" in b ? (MEETUP_KINDS.includes(String(b.kind)) ? String(b.kind) : "other") : m.kind,
       "title" in b ? str(b.title, "Titel", 120) : m.title,
       "place" in b ? str(b.place, "Ort", 120, false) : m.place,
       "note" in b ? str(b.note, "Notiz", 300, false) : m.note,
-      visibility, m.id,
+      calendarId, m.id,
     ),
   ];
   if ("inviteIds" in b) {
@@ -1111,10 +1127,9 @@ app.patch("/meetups/:id", async (c) => {
 async function rsvp(db: D1Database, me: number, id: number, status: "yes" | "no") {
   const m = await db.prepare("SELECT * FROM meetups WHERE id = ?").bind(id).first<MeetupRow>();
   const parts = m ? await participantsOf(db, [m.id]) : [];
-  const friends = await friendIds(db, me);
+  const memberOf = await memberCalendars(db, me);
   const invited = parts.some((p) => p.user_id === me);
-  if (!m || !access(m, me, friends, parts) || m.creator_id === me) throw new HttpError(404, "Termin nicht gefunden");
-  if (!invited && m.visibility !== "friends") throw new HttpError(403, "Bei diesem Termin kann nur mitmachen, wer eingeladen ist");
+  if (!m || !canSeeMeetup(m, me, memberOf, parts) || m.creator_id === me) throw new HttpError(404, "Termin nicht gefunden");
   if (!invited && status === "no") return;
   await db.prepare("INSERT INTO meetup_participants (meetup_id, user_id, status) VALUES (?, ?, ?) ON CONFLICT (meetup_id, user_id) DO UPDATE SET status = excluded.status")
     .bind(m.id, me, status)
@@ -1134,6 +1149,140 @@ app.delete("/meetups/:id/join", async (c) => {
 app.delete("/meetups/:id", async (c) => {
   const r = await c.env.DB.prepare("DELETE FROM meetups WHERE id = ? AND creator_id = ?").bind(Number(c.req.param("id")), c.get("user").id).run();
   if (!r.meta.changes) throw new HttpError(404, "Nur wer den Termin angelegt hat, kann ihn löschen");
+  return c.json({ ok: true });
+});
+
+// ---------- Gemeinsame Kalender ----------
+
+/** Meine Kalender mit Mitgliedern, offene Einladungen an mich und wen ich einladen kann. */
+app.get("/calendars", async (c) => {
+  const me = c.get("user").id;
+  const db = c.env.DB;
+  const { results: mine } = await db
+    .prepare("SELECT c.id, c.owner_id, c.name, cm.status, cm.invited_by FROM calendars c JOIN calendar_members cm ON cm.calendar_id = c.id WHERE cm.user_id = ? ORDER BY c.created_at, c.id")
+    .bind(me)
+    .all<CalRow & { status: "invited" | "member"; invited_by: number | null }>();
+  const ids = mine.map((r) => r.id);
+  const { results: members } = ids.length
+    ? await db.prepare(`SELECT calendar_id, user_id, status FROM calendar_members WHERE calendar_id IN (${inList(ids)})`).bind(...ids).all<{ calendar_id: number; user_id: number; status: string }>()
+    : { results: [] as { calendar_id: number; user_id: number; status: string }[] };
+  const friends = await friendIds(db, me);
+  const names = await usersById(db, [...new Set([...members.map((m) => m.user_id), ...mine.flatMap((r) => (r.invited_by ? [r.invited_by] : [])), ...friends])]);
+  const name = (id: number) => names.get(id)?.name ?? "?";
+  return c.json({
+    calendars: mine.filter((r) => r.status === "member").map((r) => ({
+      id: r.id, name: r.name, owner: r.owner_id === me, ownerId: r.owner_id, ownerName: name(r.owner_id),
+      members: members.filter((m) => m.calendar_id === r.id).map((m) => ({ id: m.user_id, name: name(m.user_id), status: m.status, me: m.user_id === me })),
+    })),
+    invitations: mine.filter((r) => r.status === "invited").map((r) => ({
+      id: r.id, name: r.name, from: name(r.invited_by ?? r.owner_id),
+      members: members.filter((m) => m.calendar_id === r.id && m.status === "member").map((m) => name(m.user_id)),
+    })),
+    friends: friends.map((id) => ({ id, name: name(id) })),
+  });
+});
+
+async function ownCalendar(db: D1Database, me: number, id: number): Promise<CalRow> {
+  const cal = await db.prepare("SELECT id, owner_id, name FROM calendars WHERE id = ?").bind(id).first<CalRow>();
+  if (!cal) throw new HttpError(404, "Kalender nicht gefunden");
+  if (cal.owner_id !== me) throw new HttpError(403, "Das kann nur, wer den Kalender angelegt hat");
+  return cal;
+}
+
+/** Leute für einen Kalender: Freunde per ID oder irgendwer per Einladungscode. */
+async function calendarInvitees(db: D1Database, me: number, b: Record<string, unknown>): Promise<number[]> {
+  const ids = Array.isArray(b.inviteIds) ? [...new Set(b.inviteIds.map(Number))].filter((id) => id !== me) : [];
+  if (ids.length) {
+    const friends = await friendIds(db, me);
+    if (ids.some((id) => !friends.includes(id))) throw new HttpError(400, "Aus der Liste kannst du nur Freunde einladen, alle anderen per Code");
+  }
+  if (b.code) {
+    const code = str(b.code, "Code", 20)!.toUpperCase();
+    const u = await db.prepare("SELECT id FROM users WHERE invite_code = ?").bind(code).first<{ id: number }>();
+    if (!u) throw new HttpError(404, "Diesen Code gibt es nicht");
+    if (u.id === me) throw new HttpError(400, "Das ist dein eigener Code");
+    if (!ids.includes(u.id)) ids.push(u.id);
+  }
+  return ids;
+}
+
+async function sendCalendarInvites(c: Parameters<typeof push>[0] & { get(k: "user"): User }, cal: CalRow, ids: number[]) {
+  const db = c.env.DB;
+  if (!ids.length) return;
+  const { results: existing } = await db.prepare(`SELECT user_id FROM calendar_members WHERE calendar_id = ? AND user_id IN (${inList(ids)})`).bind(cal.id, ...ids).all<{ user_id: number }>();
+  const fresh = ids.filter((id) => !existing.some((e) => e.user_id === id));
+  if (!fresh.length) return;
+  await db.batch(fresh.map((id) => db.prepare("INSERT INTO calendar_members (calendar_id, user_id, status, invited_by) VALUES (?, ?, 'invited', ?)").bind(cal.id, id, c.get("user").id)));
+  for (const id of fresh) push(c, id, { title: `${c.get("user").name} lädt dich in einen Kalender ein`, body: `„${cal.name}“: In der App unter Kalender annehmen`, url: "/#cal", tag: `cal-${cal.id}` });
+}
+
+app.post("/calendars", async (c) => {
+  const b = await body(c);
+  const me = c.get("user").id;
+  const db = c.env.DB;
+  const name = str(b.name, "Name", 60)!;
+  const invite = await calendarInvitees(db, me, b);
+  const cal = await db.prepare("INSERT INTO calendars (owner_id, name) VALUES (?, ?) RETURNING id, owner_id, name").bind(me, name).first<CalRow>();
+  await db.prepare("INSERT INTO calendar_members (calendar_id, user_id, status) VALUES (?, ?, 'member')").bind(cal!.id, me).run();
+  await sendCalendarInvites(c, cal!, invite);
+  return c.json({ id: cal!.id });
+});
+
+app.patch("/calendars/:id", async (c) => {
+  const b = await body(c);
+  const cal = await ownCalendar(c.env.DB, c.get("user").id, Number(c.req.param("id")));
+  await c.env.DB.prepare("UPDATE calendars SET name = ? WHERE id = ?").bind(str(b.name, "Name", 60), cal.id).run();
+  return c.json({ ok: true });
+});
+
+app.post("/calendars/:id/invite", async (c) => {
+  const b = await body(c);
+  const me = c.get("user").id;
+  const cal = await ownCalendar(c.env.DB, me, Number(c.req.param("id")));
+  const ids = await calendarInvitees(c.env.DB, me, b);
+  if (!ids.length) throw new HttpError(400, "Wähl jemanden aus oder gib einen Code ein");
+  await sendCalendarInvites(c, cal, ids);
+  return c.json({ ok: true });
+});
+
+/** Einladung annehmen: ab jetzt sehe ich alle Termine im Kalender und die anderen meine darin. */
+app.post("/calendars/:id/accept", async (c) => {
+  const me = c.get("user");
+  const db = c.env.DB;
+  const id = Number(c.req.param("id"));
+  const r = await db.prepare("UPDATE calendar_members SET status = 'member' WHERE calendar_id = ? AND user_id = ? AND status = 'invited'").bind(id, me.id).run();
+  if (!r.meta.changes) throw new HttpError(404, "Keine offene Einladung");
+  const cal = await db.prepare("SELECT id, owner_id, name FROM calendars WHERE id = ?").bind(id).first<CalRow>();
+  if (cal) push(c, cal.owner_id, { title: `${me.name} ist dabei`, body: `im Kalender „${cal.name}“`, url: "/#cal", tag: `cal-${cal.id}` });
+  return c.json({ ok: true });
+});
+
+/** Einladung ablehnen, Kalender verlassen oder (als Besitzer) jemanden entfernen. */
+app.delete("/calendars/:id/members/:user", async (c) => {
+  const me = c.get("user").id;
+  const db = c.env.DB;
+  const id = Number(c.req.param("id"));
+  const user = c.req.param("user") === "me" ? me : Number(c.req.param("user"));
+  const cal = await db.prepare("SELECT id, owner_id, name FROM calendars WHERE id = ?").bind(id).first<CalRow>();
+  if (!cal) throw new HttpError(404, "Kalender nicht gefunden");
+  if (user !== me && cal.owner_id !== me) throw new HttpError(403, "Entfernen kann nur, wer den Kalender angelegt hat");
+  if (user === cal.owner_id) throw new HttpError(400, "Wer den Kalender angelegt hat, kann ihn nur löschen");
+  // Termine der Person aus diesem Kalender wandern in ihren eigenen Kalender
+  await db.batch([
+    db.prepare("DELETE FROM calendar_members WHERE calendar_id = ? AND user_id = ?").bind(id, user),
+    db.prepare("UPDATE meetups SET calendar_id = NULL WHERE calendar_id = ? AND creator_id = ?").bind(id, user),
+  ]);
+  return c.json({ ok: true });
+});
+
+/** Kalender löschen: die Termine darin bleiben im eigenen Kalender der Leute, die sie angelegt haben. */
+app.delete("/calendars/:id", async (c) => {
+  const cal = await ownCalendar(c.env.DB, c.get("user").id, Number(c.req.param("id")));
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE meetups SET calendar_id = NULL WHERE calendar_id = ?").bind(cal.id),
+    c.env.DB.prepare("DELETE FROM calendar_members WHERE calendar_id = ?").bind(cal.id),
+    c.env.DB.prepare("DELETE FROM calendars WHERE id = ?").bind(cal.id),
+  ]);
   return c.json({ ok: true });
 });
 
