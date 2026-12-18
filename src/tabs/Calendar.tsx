@@ -179,6 +179,21 @@ function ItemCard({ i, color, notify, reload, onEdit }: { i: Item; color: string
   );
 }
 
+/** „+ Termin“ außerhalb des Kalenders (z. B. auf Heute): öffnet das Termin-Formular direkt an Ort und Stelle. */
+export function QuickAddEvent({ date, notify, onDone, label = "+ Termin" }: { date: string; notify: Notify; onDone?: () => void; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const cals = useLoad<Calendars>(open ? "/calendars" : null);
+  const cal = localStorage.getItem("fitcrew-cal") ?? "all";
+  return (
+    <>
+      <button type="button" className="linkbtn small accent" onClick={() => setOpen(!open)}>{open ? "Schließen" : label}</button>
+      {open && (cals.data
+        ? <EventForm date={date} cal={cal} calendars={cals.data} notify={notify} onDone={(changed) => (setOpen(false), changed && onDone?.())} />
+        : <Loading error={cals.error} />)}
+    </>
+  );
+}
+
 /** Termin oder Trainingseinheit löschen, nach Rückfrage. */
 export function deleteItem(i: { type: "event" | "session"; id: number; title: string; participants?: unknown[]; seriesId?: number | null }, notify: Notify, after: () => void) {
   if (i.type === "event" && i.seriesId) {
