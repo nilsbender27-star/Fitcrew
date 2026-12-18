@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Loading, useLoad } from "../util";
+import { QuickAddEvent } from "./Calendar";
 import { fmtHours } from "../../shared/logic";
 import type { AgendaItem, Checkin, CheckinKey, Load } from "../../shared/checkin";
 
@@ -49,7 +50,7 @@ export default function CheckinCard({ notify, onSaved, go }: { notify: (m: strin
       />
     );
   }
-  return <Brief data={data} onEdit={() => setEditing(true)} go={go} />;
+  return <Brief data={data} onEdit={() => setEditing(true)} go={go} notify={notify} onChanged={() => (reload(), onSaved?.())} />;
 }
 
 function CheckinForm({ data, onSaved, onCancel, notify }: { data: CheckinData; onSaved: () => void; onCancel?: () => void; notify: (m: string) => void }) {
@@ -131,7 +132,7 @@ function CheckinForm({ data, onSaved, onCancel, notify }: { data: CheckinData; o
   );
 }
 
-function Brief({ data, onEdit, go }: { data: CheckinData; onEdit: () => void; go: (t: "plan" | "cal" | "health") => void }) {
+function Brief({ data, onEdit, go, notify, onChanged }: { data: CheckinData; onEdit: () => void; go: (t: "plan" | "cal" | "health") => void; notify: (m: string) => void; onChanged: () => void }) {
   const r = data.readiness;
   const dv = data.device;
   const color = TONE_COLOR[data.hint.tone];
@@ -174,7 +175,11 @@ function Brief({ data, onEdit, go }: { data: CheckinData; onEdit: () => void; go
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <div className="between small"><b>Was heute ansteht</b><button className="linkbtn small muted" onClick={() => (sessionStorage.setItem("fitcrew-cal-view", "day"), go("cal"))}>Tagesplaner</button></div>
+        <div className="between small" style={{ gap: 12 }}>
+          <b className="grow">Was heute ansteht</b>
+          <button className="linkbtn small muted" onClick={() => (sessionStorage.setItem("fitcrew-cal-view", "day"), go("cal"))}>Tagesplaner</button>
+        </div>
+        <div><QuickAddEvent date={data.date} notify={notify} onDone={onChanged} label="+ Termin eintragen" /></div>
         {data.today.length === 0 && <div className="small muted">Heute ist nichts geplant.</div>}
         {data.today.map((i) => (
           <div key={`${i.type}${i.id}`} className="row small" style={{ textDecoration: i.done ? "line-through" : undefined, opacity: i.done ? 0.6 : 1 }}>
