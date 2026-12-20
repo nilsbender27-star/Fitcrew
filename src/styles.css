@@ -190,3 +190,7 @@ textarea.input { padding: 10px 12px; min-height: 70px; }
 .scale button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); filter: none; opacity: 1; }
 .brief-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; cursor: pointer; }
 .brief-stat { background: var(--inset); border-radius: 12px; padding: 8px 10px; display: flex; flex-direction: column; gap: 1px; }
+/* Sätze einzeln: Satz-Nr. | Wdh. | kg | entfernen */
+.set-rows { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) 40px; gap: 6px 8px; align-items: center; }
+.set-rows .set-no { font-weight: 600; font-size: 13px; text-align: center; color: var(--muted); }
+.set-rows .set-add { grid-column: 1 / -1; justify-self: start; }
