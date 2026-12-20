@@ -3,6 +3,7 @@ import type { TabProps } from "../App";
 import { api } from "../api";
 import { Loading, TYPE_LABEL, initials, useLoad } from "../util";
 import { fmtDuration, fmtHours } from "../../shared/logic";
+import { setsLabel, setsOf } from "../../shared/sets";
 
 type Shares = Record<"activities" | "plan" | "garmin" | "sleep" | "strength", boolean>;
 type Data = {
@@ -135,7 +136,7 @@ type Profile = {
   badges?: { id: string; name: string; earned: boolean }[];
   health?: { recovery: { score: number | null; label: string } | null; latest: Record<string, number | string | null> | null };
   sessions?: { id: number; date: string; kind: string; title: string; done: number }[];
-  exercises?: { date: string; name: string; sets: number; reps: number; weight_kg: number }[];
+  exercises?: { date: string; name: string; sets: number; reps: number; weight_kg: number; set_detail?: string | null }[];
 };
 
 function FriendProfile({ id }: { id: number }) {
@@ -176,7 +177,7 @@ function FriendProfile({ id }: { id: number }) {
       {data.exercises && data.exercises.length > 0 && (
         <div className="small">
           <div className="label">Kraft zuletzt</div>
-          {data.exercises.slice(0, 5).map((e, i) => <div key={i}>{e.name}: {e.sets} × {e.reps}{e.weight_kg ? ` × ${e.weight_kg} kg` : ""}</div>)}
+          {data.exercises.slice(0, 5).map((e, i) => <div key={i}>{e.name}: {setsLabel(setsOf(e))}</div>)}
         </div>
       )}
       {data.badges && <div className="small muted">{data.badges.filter((b) => b.earned).length} von {data.badges.length} Abzeichen</div>}

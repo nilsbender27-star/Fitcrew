@@ -10,6 +10,7 @@ import {
 import { CHECKIN_QUESTIONS, SORE_AREAS, agenda, checkinHint, combineRecovery, trainingLoad, type Checkin } from "../shared/checkin";
 import { GOALS, generatePlan, toCsv, type Goal } from "../shared/library";
 import { activeDays, addDays, leaderboard, recovery, streak, weekStart, type ActivityLite, type DailyMetrics } from "../shared/logic";
+import { VOLUME_SQL } from "../shared/sets";
 import type { AppEnv, Env } from "./env";
 import { notifyUser, pushEnabled, type PushMessage } from "./push";
 import { calendarScope } from "./calendars";
@@ -78,7 +79,7 @@ export async function checkRecords(env: Env, userId: number, today: string, orig
   const db = env.DB;
   const [{ results: acts }, { results: lifts }, { results: stored }] = await Promise.all([
     db.prepare("SELECT id, user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id = ?").bind(userId).all<ActivityLite & { id: number }>(),
-    db.prepare("SELECT name, date, weight_kg, reps, done_sets FROM exercises WHERE user_id = ? AND done_sets > 0").bind(userId).all<Lift>(),
+    db.prepare("SELECT name, date, sets, weight_kg, reps, done_sets, set_detail FROM exercises WHERE user_id = ? AND done_sets > 0").bind(userId).all<Lift>(),
     db.prepare("SELECT key, label, value, previous, date, fresh FROM personal_records WHERE user_id = ?").bind(userId).all<StoredPR>(),
   ]);
   const old = new Map(stored.map((r) => [r.key, r]));
@@ -512,13 +513,13 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
       .bind(me).all<{ name: string; days: number; last: string }>();
     const name = c.req.query("name") ?? names[0]?.name;
     if (!name) return c.json({ names: [], name: null, points: [] });
-    const { results: lifts } = await db.prepare("SELECT name, date, weight_kg, reps, done_sets FROM exercises WHERE user_id = ? AND name = ? AND done_sets > 0 ORDER BY date").bind(me, name).all<Lift>();
+    const { results: lifts } = await db.prepare("SELECT name, date, sets, weight_kg, reps, done_sets, set_detail FROM exercises WHERE user_id = ? AND name = ? AND done_sets > 0 ORDER BY date").bind(me, name).all<Lift>();
     return c.json({ names, name, points: exerciseProgress(lifts) });
   });
 
   // Statistik über alle Übungen: Bestwerte, Entwicklung, Wochen-Volumen
   app.get("/exercises/stats", async (c) => {
-    const { results: lifts } = await c.env.DB.prepare("SELECT name, date, weight_kg, reps, done_sets FROM exercises WHERE user_id = ? AND done_sets > 0 ORDER BY date")
+    const { results: lifts } = await c.env.DB.prepare("SELECT name, date, sets, weight_kg, reps, done_sets, set_detail FROM exercises WHERE user_id = ? AND done_sets > 0 ORDER BY date")
       .bind(c.get("user").id).all<Lift>();
     return c.json(strengthStats(lifts, today()));
   });
@@ -531,7 +532,7 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
     const id = Number(c.req.param("id"));
     const s = await db.prepare("SELECT id, date, kind, title FROM sessions WHERE id = ? AND user_id = ?").bind(id, me).first<{ id: number; date: string; kind: string; title: string }>();
     if (!s) throw new HttpError(404, "Einheit nicht gefunden");
-    const ex = await db.prepare("SELECT COUNT(*) AS n, SUM(done_sets) AS sets, SUM(done_sets * reps * weight_kg) AS vol FROM exercises WHERE session_id = ? AND user_id = ?").bind(id, me)
+    const ex = await db.prepare(`SELECT COUNT(*) AS n, SUM(done_sets) AS sets, SUM(${VOLUME_SQL}) AS vol FROM exercises WHERE session_id = ? AND user_id = ?`).bind(id, me)
       .first<{ n: number; sets: number | null; vol: number | null }>();
     const parts = [s.title];
     if (ex?.n) parts.push(`${ex.sets ?? 0} Sätze`);
@@ -658,7 +659,7 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
       db.prepare("SELECT user_id, type, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id = ?").bind(me).all<ActivityLite>(),
       db.prepare("SELECT date, steps FROM daily_metrics WHERE user_id = ? AND date >= ?").bind(me, addDays(t, -400)).all<DailyMetrics>(),
       db.prepare("SELECT DISTINCT date FROM exercises WHERE user_id = ? AND done_sets > 0").bind(me).all<{ date: string }>(),
-      db.prepare("SELECT SUM(done_sets * reps * weight_kg) AS kg FROM exercises WHERE user_id = ?").bind(me).first<{ kg: number | null }>(),
+      db.prepare(`SELECT SUM(${VOLUME_SQL}) AS kg FROM exercises WHERE user_id = ?`).bind(me).first<{ kg: number | null }>(),
       db.prepare("SELECT DISTINCT date FROM sessions WHERE user_id = ? AND done = 1 AND kind != 'rest'").bind(me).all<{ date: string }>(),
     ]);
     const training = new Set([...myActs.map((a) => a.start_time.slice(0, 10)), ...liftDays.map((d) => d.date), ...doneDays.map((d) => d.date)]);
@@ -726,7 +727,7 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
     const from = `${y}-01-01`, to = `${y + 1}-01-01`;
     const [{ results: acts }, { results: lifts }, { results: metrics }, recs, { results: years }] = await Promise.all([
       db.prepare("SELECT user_id, type, title, start_time, duration_s, distance_m, elevation_gain_m FROM activities WHERE user_id = ? AND start_time >= ? AND start_time < ?").bind(me, from, to).all<ActivityLite & { title: string }>(),
-      db.prepare("SELECT name, date, weight_kg, reps, done_sets FROM exercises WHERE user_id = ? AND date >= ? AND date < ?").bind(me, from, to).all<Lift>(),
+      db.prepare("SELECT name, date, sets, weight_kg, reps, done_sets, set_detail FROM exercises WHERE user_id = ? AND date >= ? AND date < ?").bind(me, from, to).all<Lift>(),
       db.prepare("SELECT * FROM daily_metrics WHERE user_id = ? AND date >= ? AND date < ?").bind(me, from, to).all<DailyMetrics>(),
       db.prepare("SELECT COUNT(*) AS n FROM personal_records WHERE user_id = ? AND date >= ? AND date < ?").bind(me, from, to).first<{ n: number }>(),
       db.prepare("SELECT DISTINCT substr(start_time, 1, 4) AS y FROM activities WHERE user_id = ? ORDER BY y DESC").bind(me).all<{ y: string }>(),
@@ -775,7 +776,7 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
 
   const EXPORTS: Record<string, { sql: string; cols: string[] }> = {
     aktivitaeten: { sql: "SELECT start_time, type, title, source, device, duration_s, distance_m, elevation_gain_m, avg_hr, calories FROM activities WHERE user_id = ? ORDER BY start_time", cols: ["start_time", "type", "title", "source", "device", "duration_s", "distance_m", "elevation_gain_m", "avg_hr", "calories"] },
-    kraft: { sql: "SELECT date, name, sets, reps, weight_kg, done_sets FROM exercises WHERE user_id = ? ORDER BY date, id", cols: ["date", "name", "sets", "reps", "weight_kg", "done_sets"] },
+    kraft: { sql: "SELECT date, name, sets, reps, weight_kg, done_sets, set_detail FROM exercises WHERE user_id = ? ORDER BY date, id", cols: ["date", "name", "sets", "reps", "weight_kg", "done_sets", "set_detail"] },
     plan: { sql: "SELECT date, time, kind, title, detail, done, duration_min FROM sessions WHERE user_id = ? ORDER BY date, id", cols: ["date", "time", "kind", "title", "detail", "done", "duration_min"] },
     gesundheit: { sql: "SELECT * FROM daily_metrics WHERE user_id = ? ORDER BY date", cols: ["date", "steps", "resting_hr", "stress_avg", "body_battery_high", "body_battery_low", "hrv_avg", "sleep_s", "sleep_score", "deep_s", "light_s", "rem_s", "awake_s", "respiration"] },
     koerper: { sql: "SELECT date, weight_kg, body_fat_pct, waist_cm, chest_cm, hip_cm, arm_cm, thigh_cm, note FROM body_metrics WHERE user_id = ? ORDER BY date", cols: ["date", "weight_kg", "body_fat_pct", "waist_cm", "chest_cm", "hip_cm", "arm_cm", "thigh_cm", "note"] },

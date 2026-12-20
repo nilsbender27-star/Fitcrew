@@ -2,6 +2,7 @@
 // Ohne Datenbank, damit sie im Worker und in Tests läuft.
 
 import { addDays, bestEfforts, weekStart, type ActivityLite, type DailyMetrics, type Recovery } from "./logic";
+import { doneSetsOf, doneVolume } from "./sets";
 
 // ---------- Uhrzeiten ----------
 
@@ -158,7 +159,13 @@ export function freeMinutes(dayStart: number, dayEnd: number, busy: Block[]): nu
 
 // ---------- Persönliche Rekorde ----------
 
-export type Lift = { name: string; date: string; weight_kg: number; reps: number; done_sets: number };
+export type Lift = { name: string; date: string; weight_kg: number; reps: number; done_sets: number; sets?: number; set_detail?: string | null };
+
+/** Sätze, die geschafft sind. Ohne Angabe der Satzzahl (ältere Aufrufer) gelten alle geschafften Sätze als gleich. */
+const liftSets = (l: Lift) => doneSetsOf({ ...l, sets: l.sets ?? l.done_sets });
+const liftVolume = (l: Lift) => doneVolume({ ...l, sets: l.sets ?? l.done_sets });
+/** Schwerstes Gewicht unter den geschafften Sätzen. */
+const topKg = (l: Lift) => Math.max(0, ...liftSets(l).map((s) => s.kg));
 export type PR = { key: string; label: string; value: number; date: string; activityId: number | null; lowerIsBetter: boolean };
 type ActWithId = ActivityLite & { id: number };
 
@@ -183,9 +190,9 @@ export function computeRecords(acts: ActWithId[], lifts: Lift[]): PR[] {
       v: Math.round(((a.duration_s as number) / (a.distance_m as number)) * dist), date: day(a), id: a.id,
     })), true);
   }
-  const names = [...new Set(lifts.filter((l) => l.done_sets > 0 && l.weight_kg > 0).map((l) => l.name.trim()))];
+  const names = [...new Set(lifts.filter((l) => l.done_sets > 0 && topKg(l) > 0).map((l) => l.name.trim()))];
   for (const n of names) {
-    best(`kg:${n.toLowerCase()}`, `${n}: schwerstes Gewicht`, lifts.filter((l) => l.name.trim() === n && l.done_sets > 0).map((l) => ({ v: l.weight_kg, date: l.date, id: null })));
+    best(`kg:${n.toLowerCase()}`, `${n}: schwerstes Gewicht`, lifts.filter((l) => l.name.trim() === n && l.done_sets > 0).map((l) => ({ v: topKg(l), date: l.date, id: null })));
   }
   return out;
 }
@@ -220,9 +227,11 @@ export function exerciseProgress(lifts: Lift[]): ProgressPoint[] {
   for (const l of lifts) {
     if (l.done_sets <= 0) continue;
     const p = byDay.get(l.date) ?? { date: l.date, kg: 0, e1rm: 0, volume: 0, reps: 0 };
-    if (l.weight_kg > p.kg || (l.weight_kg === p.kg && l.reps > p.reps)) (p.kg = l.weight_kg), (p.reps = l.reps);
-    p.e1rm = Math.max(p.e1rm, e1rm(l.weight_kg, l.reps));
-    p.volume += l.done_sets * l.reps * l.weight_kg;
+    for (const s of liftSets(l)) {
+      if (s.kg > p.kg || (s.kg === p.kg && s.reps > p.reps)) (p.kg = s.kg), (p.reps = s.reps);
+      p.e1rm = Math.max(p.e1rm, e1rm(s.kg, s.reps));
+    }
+    p.volume += liftVolume(l);
     byDay.set(l.date, p);
   }
   return [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date));
@@ -255,7 +264,7 @@ export function strengthStats(lifts: Lift[], today: string, weekCount = 12): Str
       name, days: pts.length, first: first.date, last: last.date,
       sets: ls.reduce((a, l) => a + l.done_sets, 0),
       volume: Math.round(pts.reduce((a, p) => a + p.volume, 0)),
-      bestKg: Math.max(...pts.map((p) => p.kg)), bestE1rm: best, bestReps: Math.max(...ls.map((l) => l.reps)), lastKg: last.kg, lastReps: last.reps,
+      bestKg: Math.max(...pts.map((p) => p.kg)), bestE1rm: best, bestReps: Math.max(...ls.flatMap((l) => liftSets(l).map((s) => s.reps))), lastKg: last.kg, lastReps: last.reps,
       changePct: pts.length > 1 && first.e1rm > 0 ? Math.round(((last.e1rm - first.e1rm) / first.e1rm) * 1000) / 10 : null,
       rising: before.length > 0 && recentBest > Math.max(...before.map((p) => p.e1rm)),
     };
@@ -263,7 +272,7 @@ export function strengthStats(lifts: Lift[], today: string, weekCount = 12): Str
 
   const period = (from: string, to: string): Period => {
     const ls = done.filter((l) => l.date >= from && l.date <= to);
-    return { days: new Set(ls.map((l) => l.date)).size, sets: ls.reduce((a, l) => a + l.done_sets, 0), volume: Math.round(ls.reduce((a, l) => a + l.done_sets * l.reps * l.weight_kg, 0)) };
+    return { days: new Set(ls.map((l) => l.date)).size, sets: ls.reduce((a, l) => a + l.done_sets, 0), volume: Math.round(ls.reduce((a, l) => a + liftVolume(l), 0)) };
   };
   const thisWeek = weekStart(today);
   const weeks = Array.from({ length: weekCount }, (_, i) => {
@@ -395,7 +404,7 @@ export function yearReview(
   const days = new Set([...a.map((x) => x.start_time.slice(0, 10)), ...l.filter((x) => x.done_sets > 0).map((x) => x.date)]);
   const sleeps = m.filter((x) => x.sleep_s);
   const best = sleeps.slice().sort((p, q) => (q.sleep_score ?? 0) - (p.sleep_score ?? 0) || (q.sleep_s ?? 0) - (p.sleep_s ?? 0))[0];
-  const top = l.filter((x) => x.done_sets > 0).sort((p, q) => q.weight_kg - p.weight_kg)[0];
+  const top = l.filter((x) => x.done_sets > 0).sort((p, q) => topKg(q) - topKg(p))[0];
   const stepVals = m.filter((x) => x.steps != null);
   return {
     year,
@@ -414,8 +423,8 @@ export function yearReview(
     }).length,
     strength: {
       workouts: new Set(l.filter((x) => x.done_sets > 0).map((x) => x.date)).size,
-      tonnes: Math.round(l.reduce((s, x) => s + x.done_sets * x.reps * x.weight_kg, 0) / 100) / 10,
-      topLift: top ? { name: top.name, kg: top.weight_kg } : null,
+      tonnes: Math.round(l.reduce((s, x) => s + liftVolume(x), 0) / 100) / 10,
+      topLift: top ? { name: top.name, kg: topKg(top) } : null,
     },
     sleep: sleeps.length
       ? { avgH: Math.round((sleeps.reduce((s, x) => s + (x.sleep_s ?? 0), 0) / sleeps.length / 3600) * 10) / 10, bestNight: best ? { date: best.date, h: Math.round(((best.sleep_s ?? 0) / 3600) * 10) / 10 } : null }

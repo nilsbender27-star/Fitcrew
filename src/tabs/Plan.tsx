@@ -4,6 +4,7 @@ import { api } from "../api";
 import { Bar, Loading, TYPE_LABEL, todayIso, useLoad } from "../util";
 import { addDays } from "../../shared/logic";
 import { LIBRARY, pausedBy } from "../../shared/library";
+import { doneVolume, setsLabel, setsOf, type SetRow } from "../../shared/sets";
 import { HintCard, type DayData } from "./DayPlanner";
 import Progress, { LibSheet } from "./Progress";
 import { GeneratorSheet, RestTimer, SessionSheet, VoiceButton, parseSpoken, restDefault, useInjuries } from "./PlanExtras";
@@ -11,22 +12,56 @@ import { GeneratorSheet, RestTimer, SessionSheet, VoiceButton, parseSpoken, rest
 type Session = { id: number; date: string; kind: string; title: string; detail: string | null; done: number; plan_id: number | null; coach_note: string | null; template_id: number | null; time: string | null; duration_min: number | null; note: string | null };
 type PlanT = { id: number; title: string; goal: string | null; goal_date: string | null; mine: boolean; members: { id: number; name: string; done: number; total: number }[] };
 type PlanData = { weekStart: string; sessions: Session[]; plans: PlanT[]; coach: { message: string } | null; hint: DayData["hint"] };
-type Exercise = { id: number; session_id: number | null; name: string; sets: number; reps: number; weight_kg: number; done_sets: number };
+type Exercise = { id: number; session_id: number | null; name: string; sets: number; reps: number; weight_kg: number; done_sets: number; set_detail: string | null };
 type Workout = { id: number; title: string; done: number; template_id: number | null };
 /** Eine schon mal eingetragene Übung mit den Werten vom letzten Mal. */
-type Known = { name: string; sets: number; reps: number; last_kg: number; best_kg: number; times: number; last: string };
+type Known = { name: string; sets: number; reps: number; last_kg: number; set_detail: string | null; best_kg: number; times: number; last: string };
 
 const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const KINDS = ["run", "strength", "ride", "swim", "mobility", "rest"];
 
-type TplExercise = { name: string; sets: number; reps: number; weightKg: number };
+type TplExercise = { name: string; sets: number; reps: number; weightKg: number; perSet: SetRow[] | null };
 type Template = { id: number; name: string; kind: string; note: string | null; last_used: string | null; exercises: TplExercise[] };
-type Draft = { id?: number; name: string; kind: string; note: string; exercises: { name: string; sets: string; reps: string; kg: string }[] };
+/** Ein Satz im Formular, als Text, damit Felder auch mal leer sein dürfen. */
+type SetDraft = { reps: string; kg: string };
+type Draft = { id?: number; name: string; kind: string; note: string; exercises: { name: string; sets: SetDraft[] }[] };
 type Seg = "plan" | "templates" | "strength" | "progress";
 type Nav = { go: (seg: Seg, logDate?: string) => void; editDraft: (d: Draft) => void; progress: (exercise: string) => void };
 
 const TPL_KINDS = ["strength", "run", "ride", "swim", "mobility"];
 const kgLabel = (kg: number) => (kg ? `${kg.toLocaleString("de-DE")} kg` : "KG");
+const fmtKg = (v: number) => (v ? String(v).replace(".", ",") : "");
+const toSetDrafts = (rows: SetRow[]): SetDraft[] => rows.map((r) => ({ reps: String(r.reps), kg: fmtKg(r.kg) }));
+const fromSetDrafts = (rows: SetDraft[]) => rows.map((r) => ({ reps: Number(r.reps), kg: Number((r.kg || "0").replace(",", ".")) }));
+const tplSets = (e: TplExercise): SetRow[] => e.perSet ?? setsOf({ sets: e.sets, reps: e.reps, weight_kg: e.weightKg });
+const knownSets = (k: Known): SetRow[] => setsOf({ sets: k.sets, reps: k.reps, weight_kg: k.last_kg, set_detail: k.set_detail });
+const blankSets = (reps = "10", n = 3): SetDraft[] => Array.from({ length: n }, () => ({ reps, kg: "" }));
+
+/**
+ * Sätze einzeln eingeben: pro Satz Wiederholungen und Gewicht. Eine Änderung zieht in die folgenden Sätze mit,
+ * solange die dort noch denselben Wert hatten. So reicht bei gleichen Sätzen ein Eintrag, und eine Pyramide
+ * (12/10/8) tippt man Satz für Satz von oben nach unten.
+ */
+function SetRowsEditor({ rows, onChange, label }: { rows: SetDraft[]; onChange: (rows: SetDraft[]) => void; label: string }) {
+  const set = (i: number, key: keyof SetDraft, value: string) => {
+    const old = rows[i]![key];
+    onChange(rows.map((r, j) => (j === i || (j > i && r[key] === old) ? { ...r, [key]: value } : r)));
+  };
+  return (
+    <div className="set-rows">
+      <span className="small muted">Satz</span><span className="small muted">Wdh.</span><span className="small muted">kg</span><span />
+      {rows.map((r, i) => (
+        <div key={i} style={{ display: "contents" }}>
+          <span className="set-no">{i + 1}</span>
+          <input className="input" inputMode="numeric" aria-label={`${label}, Satz ${i + 1}: Wiederholungen`} value={r.reps} onChange={(e) => set(i, "reps", e.target.value)} />
+          <input className="input" inputMode="decimal" aria-label={`${label}, Satz ${i + 1}: Gewicht in kg`} value={r.kg} placeholder="0" onChange={(e) => set(i, "kg", e.target.value)} />
+          <button type="button" className="btn ghost small" aria-label={`Satz ${i + 1} entfernen`} disabled={rows.length <= 1} onClick={() => onChange(rows.filter((_, j) => j !== i))}>−</button>
+        </div>
+      ))}
+      <button type="button" className="btn ghost small set-add" onClick={() => onChange([...rows, { ...(rows.at(-1) ?? { reps: "10", kg: "" }) }])}>+ Satz</button>
+    </div>
+  );
+}
 
 export default function Plan(props: TabProps) {
   // Die Startseite kann direkt einen Bereich öffnen, z. B. den Kraft-Log
@@ -83,7 +118,7 @@ function Templates({ notify, nav, draft, setDraft }: TabProps & { nav: Nav; draf
   if (draft) return <TemplateEditor draft={draft} notify={notify} onDone={() => (setDraft(null), reload())} />;
   if (!data) return <Loading error={error} />;
   const t = todayIso();
-  const blank: Draft = { name: "", kind: "strength", note: "", exercises: [{ name: "", sets: "3", reps: "10", kg: "" }] };
+  const blank: Draft = { name: "", kind: "strength", note: "", exercises: [{ name: "", sets: blankSets() }] };
   return (
     <>
       {data.templates.length === 0 && (
@@ -109,7 +144,7 @@ function Templates({ notify, nav, draft, setDraft }: TabProps & { nav: Nav; draf
               {p.exercises.map((e, i) => (
                 <div key={i} className="between small">
                   <span className="grow">{e.name}</span>
-                  <span className="muted">{e.sets} × {e.reps}{e.weightKg ? ` · ${e.weightKg.toLocaleString("de-DE")} kg` : ""}</span>
+                  <span className="muted">{setsLabel(tplSets(e))}</span>
                 </div>
               ))}
             </div>
@@ -128,19 +163,18 @@ function Templates({ notify, nav, draft, setDraft }: TabProps & { nav: Nav; draf
 
 const toDraft = (p: Template): Draft => ({
   id: p.id, name: p.name, kind: p.kind, note: p.note ?? "",
-  exercises: p.exercises.map((e) => ({ name: e.name, sets: String(e.sets), reps: String(e.reps), kg: e.weightKg ? String(e.weightKg).replace(".", ",") : "" })),
+  exercises: p.exercises.map((e) => ({ name: e.name, sets: toSetDrafts(tplSets(e)) })),
 });
 
 function TemplateEditor({ draft, notify, onDone }: { draft: Draft; notify: (m: string) => void; onDone: () => void }) {
   const [f, setF] = useState(draft);
   const recent = useLoad<{ recent: Known[] }>(`/exercises?date=${todayIso()}`);
   const [showAll, setShowAll] = useState(false);
-  const fmtKg = (v: number) => (v ? String(v).replace(".", ",") : "");
   // Gemerkte Übungen mit einem Tipp einfügen, mit den Werten vom letzten Mal. Eine leere letzte Zeile wird dabei ersetzt.
   const insert = (k: Known) => {
-    const row = { name: k.name, sets: String(k.sets), reps: String(k.reps), kg: fmtKg(k.last_kg) };
+    const row = { name: k.name, sets: toSetDrafts(knownSets(k)) };
     const ex = f.exercises.at(-1)?.name.trim() === "" ? f.exercises.slice(0, -1) : f.exercises;
-    setF({ ...f, exercises: [...ex, row, { name: "", sets: row.sets, reps: row.reps, kg: "" }] });
+    setF({ ...f, exercises: [...ex, row, { name: "", sets: blankSets(String(k.reps), k.sets) }] });
   };
   const inDraft = new Set(f.exercises.map((x) => x.name.trim().toLowerCase()));
   const known = (recent.data?.recent ?? []).filter((k) => !inDraft.has(k.name.toLowerCase()));
@@ -152,9 +186,7 @@ function TemplateEditor({ draft, notify, onDone }: { draft: Draft; notify: (m: s
   };
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    const exercises = f.exercises.filter((x) => x.name.trim()).map((x) => ({
-      name: x.name.trim(), sets: Number(x.sets), reps: Number(x.reps), weightKg: Number((x.kg || "0").replace(",", ".")),
-    }));
+    const exercises = f.exercises.filter((x) => x.name.trim()).map((x) => ({ name: x.name.trim(), perSet: fromSetDrafts(x.sets) }));
     try {
       const b = { name: f.name, kind: f.kind, note: f.note, exercises };
       if (f.id) await api(`/templates/${f.id}`, { method: "PUT", body: b });
@@ -194,19 +226,16 @@ function TemplateEditor({ draft, notify, onDone }: { draft: Draft; notify: (m: s
             <input className="input grow" list="tpl-recent" aria-label={`Übung ${i + 1}`} value={x.name} maxLength={80} placeholder="z. B. Bankdrücken"
               onChange={(e) => {
                 const r = recent.data?.recent.find((y) => y.name === e.target.value);
-                setEx(i, r ? { name: r.name, sets: String(r.sets), reps: String(r.reps), kg: x.kg || fmtKg(r.last_kg) } : { name: e.target.value });
+                // Gemerkte Übung gewählt: Sätze vom letzten Mal übernehmen, außer es stehen schon Gewichte drin
+                setEx(i, r ? { name: r.name, sets: x.sets.some((y) => y.kg) ? x.sets : toSetDrafts(knownSets(r)) } : { name: e.target.value });
               }} />
             <button type="button" className="btn ghost small" aria-label="Nach oben" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
             <button type="button" className="btn danger small" aria-label="Übung entfernen" onClick={() => setF({ ...f, exercises: f.exercises.filter((_, j) => j !== i) })}>×</button>
           </div>
-          <div className="grid3">
-            <label className="field">Sätze<input className="input" inputMode="numeric" value={x.sets} onChange={(e) => setEx(i, { sets: e.target.value })} /></label>
-            <label className="field">Wdh.<input className="input" inputMode="numeric" value={x.reps} onChange={(e) => setEx(i, { reps: e.target.value })} /></label>
-            <label className="field">kg<input className="input" inputMode="decimal" value={x.kg} placeholder="0" onChange={(e) => setEx(i, { kg: e.target.value })} /></label>
-          </div>
+          <SetRowsEditor rows={x.sets} label={x.name || `Übung ${i + 1}`} onChange={(sets) => setEx(i, { sets })} />
         </div>
       ))}
-      <button type="button" className="btn ghost small" onClick={() => setF({ ...f, exercises: [...f.exercises, { name: "", sets: f.exercises.at(-1)?.sets ?? "3", reps: f.exercises.at(-1)?.reps ?? "10", kg: "" }] })}>
+      <button type="button" className="btn ghost small" onClick={() => setF({ ...f, exercises: [...f.exercises, { name: "", sets: (f.exercises.at(-1)?.sets ?? blankSets()).map((y) => ({ reps: y.reps, kg: "" })) }] })}>
         + Übung
       </button>
       {known.length > 0 && (
@@ -215,7 +244,7 @@ function TemplateEditor({ draft, notify, onDone }: { draft: Draft; notify: (m: s
           <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
             {(showAll ? known : known.slice(0, 10)).map((k) => (
               <button type="button" key={k.name} className="pill known" onClick={() => insert(k)} aria-label={`${k.name} einfügen`}>
-                + {k.name} <span className="muted">{k.sets}×{k.reps}{k.last_kg ? ` · ${k.last_kg.toLocaleString("de-DE")} kg` : ""}</span>
+                + {k.name} <span className="muted">{setsLabel(knownSets(k))}</span>
               </button>
             ))}
             {!showAll && known.length > 10 && <button type="button" className="pill" onClick={() => setShowAll(true)}>Alle {known.length}</button>}
@@ -446,7 +475,7 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
   const { data, error, reload, setData } = useLoad<{ exercises: Exercise[]; workouts: Workout[]; recent: Known[] }>(`/exercises?date=${date}`);
   const templates = useLoad<{ templates: Template[] }>("/templates");
   const [f, setF] = useState({ name: "", sets: "3", reps: "10", kg: "" });
-  const [edit, setEdit] = useState<{ id: number; reps: string; kg: string } | null>(null);
+  const [edit, setEdit] = useState<{ id: number; rows: SetDraft[] } | null>(null);
   const [restEnd, setRestEnd] = useState<number | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -463,7 +492,7 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
   const ex = data.exercises;
   const done = ex.reduce((a, e) => a + Math.min(e.done_sets, e.sets), 0);
   const total = ex.reduce((a, e) => a + e.sets, 0);
-  const volume = ex.reduce((a, e) => a + e.done_sets * e.reps * e.weight_kg, 0);
+  const volume = ex.reduce((a, e) => a + doneVolume(e), 0);
   const toggleSet = (e: Exercise, i: number) => {
     const next = i < e.done_sets && e.done_sets === i + 1 ? i : i + 1;
     const exercises = ex.map((x) => (x.id === e.id ? { ...x, done_sets: next } : x));
@@ -478,10 +507,10 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
   };
   const saveEdit = async (e: Exercise) => {
     if (!edit) return;
-    await run(() => api(`/exercises/${e.id}`, { method: "PATCH", body: { reps: Number(edit.reps), weightKg: Number((edit.kg || "0").replace(",", ".")) } }));
+    await run(() => api(`/exercises/${e.id}`, { method: "PATCH", body: { perSet: fromSetDrafts(edit.rows) } }));
     setEdit(null);
   };
-  const post = async (b: { name: string; sets: number; reps: number; weightKg: number }) => {
+  const post = async (b: { name: string; sets?: number; reps?: number; weightKg?: number; perSet?: SetRow[] }) => {
     try {
       const r = await api<{ name: string; isNew: boolean }>("/exercises", { body: { date, ...b } });
       if (r.isNew) notify(`„${r.name}“ gemerkt. Nächstes Mal reicht ein Tipp.`);
@@ -497,7 +526,7 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
     if (await post({ name: f.name, sets: Number(f.sets), reps: Number(f.reps), weightKg: Number((f.kg || "0").replace(",", ".")) })) setF({ ...f, name: "", kg: "" });
   };
   // Gemerkte Übungen: ein Tipp legt sie mit den Werten vom letzten Mal an
-  const quick = (k: Known) => post({ name: k.name, sets: k.sets, reps: k.reps, weightKg: k.last_kg });
+  const quick = (k: Known) => post({ name: k.name, perSet: knownSets(k) });
   const fillFrom = (k: Known | undefined, name: string) =>
     setF(k ? { name: k.name, sets: String(k.sets), reps: String(k.reps), kg: k.last_kg ? String(k.last_kg).replace(".", ",") : "" } : { ...f, name });
   const q = f.name.trim().toLowerCase();
@@ -518,8 +547,8 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
             <button className="linkbtn small muted" style={{ textDecoration: "none" }} aria-label={`Fortschritt bei ${e.name}`} onClick={() => nav.progress(e.name)}>📈</button>
           </div>
           {pausedBy(e.name, injuries) && <div className="small" style={{ color: "var(--orange)" }}>pausiert wegen {pausedBy(e.name, injuries)}</div>}
-          <button className="linkbtn small muted" onClick={() => setEdit({ id: e.id, reps: String(e.reps), kg: e.weight_kg ? String(e.weight_kg).replace(".", ",") : "" })}>
-            {e.sets} Sätze · {e.reps} Wdh.{e.weight_kg ? ` · ${e.weight_kg.toLocaleString("de-DE")} kg` : ""} ✎
+          <button className="linkbtn small muted" onClick={() => setEdit(edit?.id === e.id ? null : { id: e.id, rows: toSetDrafts(setsOf(e)) })}>
+            {setsLabel(setsOf(e))} ✎
           </button>
         </div>
         <button className="btn ghost small" style={{ color: "var(--accent)" }} onClick={() => run(() => api(`/exercises/${e.id}`, { method: "PATCH", body: { sets: e.sets + 1 } }))}>+ Satz</button>
@@ -527,18 +556,18 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
       </div>
       {edit?.id === e.id && (
         <div className="tpl-ex">
-          <div className="grid3" style={{ alignItems: "end" }}>
-            <label className="field">Wdh.<input className="input" inputMode="numeric" value={edit.reps} onChange={(x) => setEdit({ ...edit, reps: x.target.value })} /></label>
-            <label className="field">kg<input className="input" inputMode="decimal" value={edit.kg} placeholder="0" onChange={(x) => setEdit({ ...edit, kg: x.target.value })} /></label>
+          <SetRowsEditor rows={edit.rows} label={e.name} onChange={(rows) => setEdit({ ...edit, rows })} />
+          <div className="grid2">
+            <button className="btn ghost small" onClick={() => setEdit(null)}>Abbrechen</button>
             <button className="btn small" onClick={() => saveEdit(e)}>Speichern</button>
           </div>
           {fromPlan && <div className="small muted">Wird auch im Plan gespeichert, fürs nächste Training.</div>}
         </div>
       )}
       <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-        {Array.from({ length: e.sets }, (_, i) => (
+        {setsOf(e).map((r, i) => (
           <button key={i} className={"set" + (i < e.done_sets ? " done" : "")} onClick={() => toggleSet(e, i)}>
-            {e.reps} × {kgLabel(e.weight_kg)}
+            {r.reps} × {kgLabel(r.kg)}
           </button>
         ))}
       </div>
@@ -564,7 +593,7 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
         <div><div className="label">Übungen</div><div className="value">{ex.length}</div></div>
       </div>
       <button className="linkbtn small muted" style={{ alignSelf: "flex-start" }} onClick={() => nav.progress("")}>📈 Deine Statistik: Fortschritt pro Übung</button>
-      {ex.length > 0 && <div className="small muted">Satz antippen, wenn er geschafft ist. Gewicht oder Wiederholungen änderst du mit ✎.</div>}
+      {ex.length > 0 && <div className="small muted">Satz antippen, wenn er geschafft ist. Gewicht oder Wiederholungen änderst du mit ✎, auch für jeden Satz einzeln.</div>}
       {data.workouts.map((w) => (
         <div key={w.id} style={{ display: "contents" }}>
           <div className="between section">
@@ -584,7 +613,7 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
       {loose.length > 0 && (
         <button className="btn ghost small" onClick={() => nav.editDraft({
           name: "", kind: "strength", note: "",
-          exercises: loose.map((e) => ({ name: e.name, sets: String(e.sets), reps: String(e.reps), kg: e.weight_kg ? String(e.weight_kg).replace(".", ",") : "" })),
+          exercises: loose.map((e) => ({ name: e.name, sets: toSetDrafts(setsOf(e)) })),
         })}>
           Diese Übungen als festen Plan speichern
         </button>
@@ -602,8 +631,8 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
         {shown.length > 0 && (
           <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
             {shown.map((k) => (
-              <button type="button" key={k.name} className="pill known" onClick={() => (quick(k), setF({ ...f, name: "" }))} aria-label={`${k.name} hinzufügen: ${k.sets} Sätze, ${k.reps} Wiederholungen${k.last_kg ? `, ${k.last_kg} kg` : ""}`}>
-                + {k.name} <span className="muted">{k.sets}×{k.reps}{k.last_kg ? ` · ${k.last_kg.toLocaleString("de-DE")} kg` : ""}</span>
+              <button type="button" key={k.name} className="pill known" onClick={() => (quick(k), setF({ ...f, name: "" }))} aria-label={`${k.name} hinzufügen: ${setsLabel(knownSets(k))}`}>
+                + {k.name} <span className="muted">{setsLabel(knownSets(k))}</span>
               </button>
             ))}
             {!q && !showAll && known.length > shown.length && <button type="button" className="pill" onClick={() => setShowAll(true)}>Alle {known.length}</button>}
