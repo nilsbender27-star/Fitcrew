@@ -38,15 +38,11 @@ const knownSets = (k: Known): SetRow[] => setsOf({ sets: k.sets, reps: k.reps, w
 const blankSets = (reps = "10", n = 3): SetDraft[] => Array.from({ length: n }, () => ({ reps, kg: "" }));
 
 /**
- * Sätze einzeln eingeben: pro Satz Wiederholungen und Gewicht. Eine Änderung zieht in die folgenden Sätze mit,
- * solange die dort noch denselben Wert hatten. So reicht bei gleichen Sätzen ein Eintrag, und eine Pyramide
- * (12/10/8) tippt man Satz für Satz von oben nach unten.
+ * Sätze einzeln eingeben: pro Satz eigene Wiederholungen und eigenes Gewicht. Jeder Satz ist unabhängig,
+ * eine Änderung betrifft nur diesen einen Satz. „+ Satz“ übernimmt die Werte des letzten Satzes als Vorschlag.
  */
 function SetRowsEditor({ rows, onChange, label }: { rows: SetDraft[]; onChange: (rows: SetDraft[]) => void; label: string }) {
-  const set = (i: number, key: keyof SetDraft, value: string) => {
-    const old = rows[i]![key];
-    onChange(rows.map((r, j) => (j === i || (j > i && r[key] === old) ? { ...r, [key]: value } : r)));
-  };
+  const set = (i: number, key: keyof SetDraft, value: string) => onChange(rows.map((r, j) => (j === i ? { ...r, [key]: value } : r)));
   return (
     <div className="set-rows">
       <span className="small muted">Satz</span><span className="small muted">Wdh.</span><span className="small muted">kg</span><span />
@@ -474,7 +470,7 @@ function NewPlan({ onDone, notify }: { onDone: () => void; notify: (m: string) =
 function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: string; setDate: (d: string) => void }) {
   const { data, error, reload, setData } = useLoad<{ exercises: Exercise[]; workouts: Workout[]; recent: Known[] }>(`/exercises?date=${date}`);
   const templates = useLoad<{ templates: Template[] }>("/templates");
-  const [f, setF] = useState({ name: "", sets: "3", reps: "10", kg: "" });
+  const [f, setF] = useState<{ name: string; rows: SetDraft[] }>({ name: "", rows: blankSets() });
   const [edit, setEdit] = useState<{ id: number; rows: SetDraft[] } | null>(null);
   const [restEnd, setRestEnd] = useState<number | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -523,12 +519,12 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
   };
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (await post({ name: f.name, sets: Number(f.sets), reps: Number(f.reps), weightKg: Number((f.kg || "0").replace(",", ".")) })) setF({ ...f, name: "", kg: "" });
+    if (await post({ name: f.name, perSet: fromSetDrafts(f.rows) })) setF({ name: "", rows: f.rows.map((r) => ({ reps: r.reps, kg: "" })) });
   };
   // Gemerkte Übungen: ein Tipp legt sie mit den Werten vom letzten Mal an
   const quick = (k: Known) => post({ name: k.name, perSet: knownSets(k) });
   const fillFrom = (k: Known | undefined, name: string) =>
-    setF(k ? { name: k.name, sets: String(k.sets), reps: String(k.reps), kg: k.last_kg ? String(k.last_kg).replace(".", ",") : "" } : { ...f, name });
+    setF(k ? { name: k.name, rows: toSetDrafts(knownSets(k)) } : { ...f, name });
   const q = f.name.trim().toLowerCase();
   const inLog = new Set(ex.map((e) => e.name.toLowerCase()));
   const known = data.recent.filter((k) => !inLog.has(k.name.toLowerCase()) && (!q || k.name.toLowerCase().includes(q)));
@@ -623,7 +619,11 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
           <div style={{ fontWeight: 600, fontSize: 14 }}>Übung hinzufügen</div>
           <VoiceButton notify={notify} onText={(text) => {
             const p = parseSpoken(text);
-            setF({ name: p.name ?? f.name, sets: p.sets ? String(p.sets) : f.sets, reps: p.reps ? String(p.reps) : f.reps, kg: p.kg != null ? String(p.kg).replace(".", ",") : f.kg });
+            // Gesagte Werte gelten für alle Sätze, danach lässt sich jeder Satz einzeln anpassen
+            const n = p.sets ?? f.rows.length;
+            const rows = Array.from({ length: n }, (_, i) => f.rows[i] ?? f.rows.at(-1) ?? { reps: "10", kg: "" })
+              .map((r) => ({ reps: p.reps ? String(p.reps) : r.reps, kg: p.kg != null ? fmtKg(p.kg) : r.kg }));
+            setF({ name: p.name ?? f.name, rows });
             notify(`Verstanden: „${text}“`);
           }} />
         </div>
@@ -650,11 +650,7 @@ function Strength({ notify, nav, date, setDate }: TabProps & { nav: Nav; date: s
             {libHits.map((l) => <button type="button" key={l.name} className="pill" onClick={() => setF({ ...f, name: l.name })}>{l.name}</button>)}
           </div>
         )}
-        <div className="grid3">
-          <label className="field">Sätze<input className="input" inputMode="numeric" value={f.sets} onChange={(e) => setF({ ...f, sets: e.target.value })} /></label>
-          <label className="field">Wdh.<input className="input" inputMode="numeric" value={f.reps} onChange={(e) => setF({ ...f, reps: e.target.value })} /></label>
-          <label className="field">kg<input className="input" inputMode="decimal" value={f.kg} onChange={(e) => setF({ ...f, kg: e.target.value })} placeholder="0" /></label>
-        </div>
+        <SetRowsEditor rows={f.rows} label={f.name || "Neue Übung"} onChange={(rows) => setF({ ...f, rows })} />
         <button className="btn">Übung hinzufügen</button>
         <div className="small muted">Mit 🎤 kannst du sagen, z. B. „Bankdrücken 80 Kilo 10 Wiederholungen 3 Sätze“.</div>
       </form>
