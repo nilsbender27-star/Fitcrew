@@ -194,3 +194,10 @@ textarea.input { padding: 10px 12px; min-height: 70px; }
 .set-rows { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) 40px; gap: 6px 8px; align-items: center; }
 .set-rows .set-no { font-weight: 600; font-size: 13px; text-align: center; color: var(--muted); }
 .set-rows .set-add { grid-column: 1 / -1; justify-self: start; }
+
+/* Check-in: eigene Pläne als große Auswahl */
+.plan-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.plan-pick button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px; min-height: 64px; border-radius: 14px; border: 1px solid var(--line); background: var(--inset); color: inherit; cursor: pointer; text-align: left; font: inherit; }
+.plan-pick button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.plan-pick-name { font-weight: 700; font-size: 15px; }
+.plan-pick-sub { font-size: 12px; opacity: 0.7; }
