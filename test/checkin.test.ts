@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agenda, checkinHint, combineRecovery, feelScore, trainingLoad, type Checkin } from "../shared/checkin";
+import { agenda, checkinHint, chosenFirst, combineRecovery, feelScore, trainingLoad, type Checkin } from "../shared/checkin";
 import { recovery } from "../shared/logic";
 
 const ci = (o: Partial<Checkin> = {}): Checkin => ({ date: "2026-12-18", energy: 4, sleep_feel: 4, soreness: 1, mood: 4, stress: 2, sick: false, sore_areas: [], ...o });
@@ -62,5 +62,30 @@ describe("Was ansteht", () => {
       [{ id: 9, time: "09:00", title: "Uni", kind: "work" }],
     );
     expect(a.map((x) => x.title)).toEqual(["Uni", "Lauf", "Mobility"]);
+  });
+});
+
+describe("Training im Check-in wählen", () => {
+  const sessions = [
+    { id: 1, kind: "run", title: "Intervalle 6×800", done: 0 },
+    { id: 2, kind: "strength", title: "Oberkörper", done: 0 },
+  ];
+  it("bezieht den Hinweis auf das gewählte Training", () => {
+    const c = ci({ energy: 3, sleep_feel: 3, session_id: 2 });
+    const r = combineRecovery(recovery({ date: "2026-12-18", sleep_score: 30, body_battery_high: 30, stress_avg: 60 }), c);
+    const h = checkinHint(r, c, sessions);
+    expect(h.text).toContain("Oberkörper");
+    expect(h.text).not.toContain("Intervalle");
+  });
+  it("zeigt bei gewähltem Ruhetag eine Pause", () => {
+    const c = ci({ rest_day: true });
+    const h = checkinHint(combineRecovery(recovery(goodWatch), c), c, sessions);
+    expect(h.tone).toBe("rest");
+    expect(h.title).toBe("Heute Ruhetag");
+    expect(h.text).toContain("Intervalle 6×800");
+  });
+  it("lässt die Reihenfolge ohne Auswahl wie sie ist", () => {
+    expect(chosenFirst(sessions, null).map((s) => s.id)).toEqual([1, 2]);
+    expect(chosenFirst(sessions, 2).map((s) => s.id)).toEqual([2, 1]);
   });
 });

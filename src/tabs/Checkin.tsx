@@ -25,7 +25,15 @@ type CheckinData = {
   missedYesterday: { id: number; title: string }[];
   weight: { date: string; weight_kg: number } | null;
   weightBefore: { date: string; weight_kg: number } | null;
+  sessions: { id: number; title: string; kind: string; time: string | null; done: boolean; template_id: number | null }[];
+  templates: { id: number; name: string; kind: string; exercises: number }[];
 };
+
+/** Was man im Check-in als heutiges Training wählt. */
+type TrainingPick = { type: "session"; id: number } | { type: "template"; id: number } | { type: "rest" } | null;
+
+const KIND_EMOJI: Record<string, string> = { strength: "🏋️", run: "🏃", ride: "🚴", swim: "🏊", mobility: "🧘", walk: "🚶", hike: "🥾" };
+const kindEmoji = (k: string) => KIND_EMOJI[k] ?? "💪";
 
 const TONE_COLOR = { hard: "var(--green)", easy: "var(--accent)", rest: "var(--orange)", none: "var(--line)" };
 const kg = (v: number) => v.toLocaleString("de-DE", { maximumFractionDigits: 1 });
@@ -64,6 +72,12 @@ function CheckinForm({ data, onSaved, onCancel, notify }: { data: CheckinData; o
   const [weight, setWeight] = useState("");
   const [note, setNote] = useState(start?.note ?? "");
   const [busy, setBusy] = useState(false);
+  const [pick, setPick] = useState<TrainingPick>(start?.rest_day ? { type: "rest" } : start?.session_id ? { type: "session", id: start.session_id } : null);
+  // Pläne, die heute schon als Einheit im Plan stehen, nur einmal zeigen (als Einheit)
+  const planned = new Set(data.sessions.map((x) => x.template_id).filter((x) => x != null));
+  const templates = data.templates.filter((t) => !planned.has(t.id));
+  const same = (a: TrainingPick, b: TrainingPick) => !!a && !!b && a.type === b.type && (a.type === "rest" || a.id === (b as { id: number }).id);
+  const toggle = (p: TrainingPick) => setPick(same(pick, p) ? null : p);
   const missing = data.questions.filter((q) => v[q.key] == null).length;
   const hour = Number(data.now.slice(0, 2));
 
@@ -75,7 +89,20 @@ function CheckinForm({ data, onSaved, onCancel, notify }: { data: CheckinData; o
   const save = async () => {
     setBusy(true);
     try {
-      await api("/checkin", { method: "PUT", body: { ...v, sick, sore_areas: areas, note: note.trim() || null, weight_kg: weight.trim() ? Number(weight.replace(",", ".")) : null } });
+      const choice = sick ? null : pick;
+      let sessionId: number | null = choice?.type === "session" ? choice.id : null;
+      // Einen gespeicherten Plan gewählt: jetzt für heute starten, die Übungen stehen dann im Kraft-Log
+      if (choice?.type === "template") {
+        const r = await api<{ sessionId: number }>(`/templates/${choice.id}/start`, { body: { date: data.date } });
+        sessionId = r.sessionId;
+      }
+      await api("/checkin", {
+        method: "PUT",
+        body: {
+          ...v, sick, sore_areas: areas, note: note.trim() || null, weight_kg: weight.trim() ? Number(weight.replace(",", ".")) : null,
+          session_id: sessionId, rest_day: choice?.type === "rest",
+        },
+      });
       onSaved();
     } catch (e) {
       notify((e as Error).message);
@@ -115,6 +142,34 @@ function CheckinForm({ data, onSaved, onCancel, notify }: { data: CheckinData; o
           </div>
         </div>
       )}
+      {!sick && (
+        <div className="scale-row">
+          <div className="between small"><span style={{ fontWeight: 600 }}>Womit startest du heute?</span><span className="muted">optional</span></div>
+          <div className="row" style={{ flexWrap: "wrap", gap: 6 }} role="radiogroup" aria-label="Training für heute">
+            {data.sessions.filter((x) => !x.done).map((x) => {
+              const p: TrainingPick = { type: "session", id: x.id };
+              return (
+                <button key={`s${x.id}`} role="radio" aria-checked={same(pick, p)} className={"pill" + (same(pick, p) ? " on" : "")} onClick={() => toggle(p)}>
+                  {kindEmoji(x.kind)} {x.title}{x.time ? ` · ${x.time}` : ""}
+                </button>
+              );
+            })}
+            {templates.map((t) => {
+              const p: TrainingPick = { type: "template", id: t.id };
+              return (
+                <button key={`t${t.id}`} role="radio" aria-checked={same(pick, p)} className={"pill" + (same(pick, p) ? " on" : "")} onClick={() => toggle(p)}>
+                  {kindEmoji(t.kind)} {t.name}
+                </button>
+              );
+            })}
+            <button role="radio" aria-checked={pick?.type === "rest"} className={"pill" + (pick?.type === "rest" ? " on" : "")} onClick={() => toggle({ type: "rest" })}>😴 Ruhetag</button>
+          </div>
+          {data.sessions.filter((x) => !x.done).length === 0 && templates.length === 0 && (
+            <div className="small muted">Heute ist nichts geplant und du hast noch keine Pläne gespeichert. Unter Plan → Meine Pläne legst du welche an.</div>
+          )}
+          {pick?.type === "template" && <div className="small muted">Der Plan kommt beim Einchecken für heute in deinen Plan, die Übungen stehen dann im Kraft-Log.</div>}
+        </div>
+      )}
       <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
         <button className={"pill" + (sick ? " on" : "")} onClick={() => setSick(!sick)} aria-pressed={sick}>🤒 Ich fühle mich krank</button>
         <button className={"pill" + (more ? " on" : "")} onClick={() => setMore(!more)} aria-expanded={more}>+ Gewicht oder Notiz</button>
@@ -144,6 +199,11 @@ function Brief({ data, onEdit, go, notify, onChanged }: { data: CheckinData; onE
     </div>
   );
   const open = data.today.filter((i) => !i.done);
+  const chosen = data.checkin?.session_id ? data.sessions.find((x) => x.id === data.checkin!.session_id) ?? null : null;
+  const startChosen = () => {
+    if (chosen?.kind === "strength") sessionStorage.setItem("fitcrew-plan-open", "strength");
+    go("plan");
+  };
   const wDiff = data.weight && data.weightBefore ? Math.round((data.weight.weight_kg - data.weightBefore.weight_kg) * 10) / 10 : null;
 
   return (
@@ -159,6 +219,24 @@ function Brief({ data, onEdit, go, notify, onChanged }: { data: CheckinData; onE
           <div className="small" style={{ lineHeight: 1.45 }}>{data.hint.text}</div>
         </div>
       </div>
+
+      {!data.checkin?.sick && (
+        <div className="row small" style={{ gap: 10, alignItems: "center" }}>
+          {chosen ? (
+            <>
+              <span className="grow"><b>Dein Training heute:</b> {kindEmoji(chosen.kind)} {chosen.title}{chosen.time ? ` · ${chosen.time}` : ""}{chosen.done ? " ✓" : ""}</span>
+              {!chosen.done && <button className="btn small" onClick={startChosen}>{chosen.kind === "strength" ? "Zum Kraft-Log" : "Zum Plan"}</button>}
+            </>
+          ) : data.checkin?.rest_day ? (
+            <span className="grow"><b>Heute:</b> 😴 Ruhetag</span>
+          ) : (
+            <>
+              <span className="grow muted">Noch kein Training für heute gewählt.</span>
+              <button className="linkbtn small" onClick={onEdit}>Auswählen</button>
+            </>
+          )}
+        </div>
+      )}
 
       <div className="brief-grid" onClick={() => go("health")} role="button" tabIndex={0}>
         {stat("Gefühl", r.feel != null ? String(r.feel) : "–", r.device != null ? `Uhr ${r.device}` : "ohne Uhr-Werte")}
@@ -184,7 +262,7 @@ function Brief({ data, onEdit, go, notify, onChanged }: { data: CheckinData; onE
         {data.today.map((i) => (
           <div key={`${i.type}${i.id}`} className="row small" style={{ textDecoration: i.done ? "line-through" : undefined, opacity: i.done ? 0.6 : 1 }}>
             <span className="muted" style={{ width: 44, flex: "none" }}>{i.time ?? "–"}</span>
-            <span className="grow">{i.title}{i.type === "event" ? " · Termin" : ""}</span>
+            <span className="grow" style={{ fontWeight: i.type === "session" && i.id === chosen?.id ? 600 : undefined }}>{i.title}{i.type === "event" ? " · Termin" : ""}</span>
           </div>
         ))}
         {open.length === 0 && data.today.length > 0 && <div className="small ok">Alles erledigt 💪</div>}
