@@ -14,6 +14,8 @@ export type Checkin = {
   sick: boolean | number;
   sore_areas: string[];
   note?: string | null;
+  session_id?: number | null;  // welches Training man heute startet
+  rest_day?: boolean | number; // heute bewusst Ruhetag
 };
 
 export const CHECKIN_QUESTIONS = [
@@ -62,18 +64,34 @@ export function combineRecovery(rec: Recovery, ci: Checkin | null): Recovery & {
   };
 }
 
-type HintSession = { kind: string; title: string; detail?: string | null; done?: number | boolean };
+type HintSession = { id?: number; kind: string; title: string; detail?: string | null; done?: number | boolean };
 const LEG_RE = /bein|squat|kniebeuge|kreuzheben|deadlift|lunge|ausfallschritt|lauf|run|rad|ride|sprint|berg|waden|po|glute|hip/i;
 const UPPER_RE = /brust|bank|push|drück|schulter|arm|bizeps|trizeps|rücken|pull|klimm|rudern|row|oberkörper/i;
 
-/** Der Tageshinweis mit Check-in: Krankheit und starker Muskelkater gehen vor. */
-export function checkinHint(r: Recovery, ci: Checkin | null, sessions: HintSession[]): DayHint {
+/** Das im Check-in gewählte Training zuerst, damit sich der Hinweis darauf bezieht. */
+export function chosenFirst<T extends HintSession>(sessions: T[], chosenId: number | null | undefined): T[] {
+  if (chosenId == null) return sessions;
+  return [...sessions.filter((s) => s.id === chosenId), ...sessions.filter((s) => s.id !== chosenId)];
+}
+
+/** Der Tageshinweis mit Check-in: Krankheit, Ruhetag und starker Muskelkater gehen vor. */
+export function checkinHint(r: Recovery, ci: Checkin | null, allSessions: HintSession[]): DayHint {
+  const sessions = chosenFirst(allSessions, ci?.session_id);
   const open = sessions.filter((s) => !s.done && s.kind !== "rest");
   if (ci?.sick) {
     return {
       tone: "rest",
       title: "Heute auskurieren",
       text: (open.length ? `„${open[0].title}“ fällt heute besser aus. ` : "") + "Mit Infekt zu trainieren verlängert ihn oft. Viel trinken, schlafen, morgen neu einchecken.",
+    };
+  }
+  if (ci?.rest_day) {
+    const low = r.score != null && r.score < 55;
+    return {
+      tone: "rest",
+      title: "Heute Ruhetag",
+      text: (low ? "Passt gut, dein Körper braucht die Pause. " : "Pausen gehören zum Training, dabei wirst du stärker. ")
+        + (open.length ? `„${open[0].title}“ kannst du im Plan auf einen anderen Tag schieben.` : "Ein Spaziergang oder etwas Dehnen tut trotzdem gut."),
     };
   }
   const base = dayHint(r, sessions);
