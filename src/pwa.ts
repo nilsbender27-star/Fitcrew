@@ -13,6 +13,10 @@ export function registerServiceWorker() {
 export const isStandalone = () =>
   window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
 
+/** Läuft FitCrew in der iPhone-App (Capacitor-Hülle aus ios-app/) statt im Browser? */
+export const isNativeApp = () =>
+  (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() === true;
+
 export const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 /** Push geht im Browser dieses Geräts überhaupt? Auf dem iPhone nur als installierte App. */
@@ -31,6 +35,7 @@ function keyBytes(b64url: string): Uint8Array<ArrayBuffer> {
 
 /** Muss direkt aus einem Tipp auf einen Knopf aufgerufen werden, sonst fragt iOS nicht nach. */
 export async function enablePush(): Promise<void> {
+  if (isNativeApp()) throw new Error("In der iPhone-App gibt es keine Mitteilungen");
   if (!pushSupported()) throw new Error(isIos() && !isStandalone() ? "Erst FitCrew zum Home-Bildschirm hinzufügen" : "Dieser Browser kann keine Mitteilungen");
   const permission = await Notification.requestPermission();
   if (permission !== "granted") throw new Error("Mitteilungen sind in den Einstellungen ausgeschaltet");
