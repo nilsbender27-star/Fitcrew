@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Me } from "../App";
 import { api } from "../api";
+import { disableNativeHealth, enableNativeHealth, nativeHealthLast, nativeHealthOn, syncNativeHealth } from "../native";
 
 type Notify = (m: string) => void;
 
@@ -186,6 +187,48 @@ export function HealthShortcutCard({ me, notify, reloadMe }: { me: Me; notify: N
           zu der du das Handy meist benutzt, oder als Auslöser „App wird geschlossen“ für eine App, die du jeden Abend nutzt. Mehrmals am Tag ist kein Problem.
         </div>
       </details>
+    </div>
+  );
+}
+
+/** Apple Health direkt aus der iPhone-App, ohne Kurzbefehl. */
+export function NativeHealthCard({ notify, reloadMe }: { notify: Notify; reloadMe: () => void }) {
+  const [on, setOn] = useState(nativeHealthOn());
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: typeof syncNativeHealth) => {
+    setBusy(true);
+    try {
+      const r = await fn();
+      setOn(nativeHealthOn());
+      const n = (r?.workouts.length ?? 0) + (r?.days.length ?? 0) + (r?.body.length ?? 0);
+      notify(n ? `Apple Health: ${r!.workouts.length} Trainings und ${r!.days.length} Tage abgeglichen` : "Keine Daten gefunden. Prüf die Freigabe in der Health-App unter Profil → Apps → FitCrew.");
+      reloadMe();
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const last = nativeHealthLast();
+  return (
+    <div className="card">
+      <div className="between">
+        <div style={{ fontWeight: 600 }}>Apple Health</div>
+        <div className="small" style={{ fontWeight: 600, color: on ? "var(--green)" : "var(--muted)" }}>{on ? "verbunden" : "nicht verbunden"}</div>
+      </div>
+      <div className="small muted" style={{ lineHeight: 1.45 }}>
+        Liest Trainings, Schritte, Ruhepuls, Schlaf, Gewicht und Körperfett, sobald du FitCrew öffnest. Ist Garmin verbunden, füllt Apple Health nur Lücken.
+        Freunde sehen Trainings und Werte nur, soweit du sie ihnen freigibst. FitCrew schreibt nichts in Apple Health.
+        {on && last && ` Letzter Abgleich: ${new Date(last).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}.`}
+      </div>
+      {on ? (
+        <div className="grid2">
+          <button className="btn ghost" disabled={busy} onClick={() => run(syncNativeHealth)}>Jetzt abgleichen</button>
+          <button className="btn danger" disabled={busy} onClick={() => (disableNativeHealth(), setOn(false), notify("Apple Health getrennt, bisherige Daten bleiben"))}>Trennen</button>
+        </div>
+      ) : (
+        <button className="btn" disabled={busy} onClick={() => run(enableNativeHealth)}>{busy ? "Lese Daten …" : "Mit Apple Health verbinden"}</button>
+      )}
     </div>
   );
 }

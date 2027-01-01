@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { TabProps } from "../App";
 import { api } from "../api";
+import { block, report } from "./Safety";
 import { Loading, TYPE_LABEL, initials, useLoad } from "../util";
 import { fmtDuration, fmtHours } from "../../shared/logic";
 import { setsLabel, setsOf } from "../../shared/sets";
@@ -88,6 +89,7 @@ export default function Friends({ notify }: TabProps) {
           <div className="grow" style={{ fontWeight: 600 }}>{r.name}</div>
           <button className="btn small" onClick={() => run(() => api(`/friends/${r.id}/accept`, { body: {} }), `${r.name} ist jetzt in deiner Crew`)}>Annehmen</button>
           <button className="btn danger small" aria-label="Anfrage ablehnen" onClick={() => run(() => api(`/friends/${r.id}`, { method: "DELETE" }))}>×</button>
+          <button className="btn ghost small" onClick={() => block(r.id, r.name, notify, reload)}>Blockieren</button>
         </div>
       ))}
       <div className="section">Deine Crew · {data.friends.length}</div>
@@ -118,6 +120,10 @@ export default function Friends({ notify }: TabProps) {
                 <button className="btn danger small" onClick={() => confirm(`${f.name} aus deiner Crew entfernen?`) && run(() => api(`/friends/${f.id}`, { method: "DELETE" }))}>
                   Aus der Crew entfernen
                 </button>
+                <div className="grid2">
+                  <button className="btn ghost small" onClick={() => report("user", f.id, notify)}>Melden</button>
+                  <button className="btn danger small" onClick={() => block(f.id, f.name, notify, reload)}>Blockieren</button>
+                </div>
               </>
             )}
             {isOpen && open.view === "profile" && <FriendProfile id={f.id} />}

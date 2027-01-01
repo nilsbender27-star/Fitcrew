@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
+import { isNativeApp } from "../native";
 import { importAppleHealth } from "../appleHealth";
 import { Loading, useLoad } from "../util";
 import { ACCENTS, getTheme, setTheme, type ThemeMode } from "../theme";
@@ -98,13 +99,23 @@ export function Appearance() {
 }
 
 /** Eigene Daten als CSV herunterladen. */
-export function Export() {
+export function Export({ notify }: { notify: Notify }) {
+  // In der iPhone-App gehen Downloads nicht, dort übers Teilen-Menü sichern
+  const share = async (k: string) => {
+    try {
+      const res = await fetch(`/api/export/${k}.csv`);
+      if (!res.ok) throw new Error(`Fehler ${res.status}`);
+      await navigator.share({ files: [new File([await res.blob()], `fitcrew-${k}.csv`, { type: "text/csv" })] });
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") notify((e as Error).message);
+    }
+  };
   const files = [["aktivitaeten", "Aktivitäten"], ["kraft", "Kraft-Log"], ["plan", "Plan-Einheiten"], ["gesundheit", "Garmin-Tageswerte"], ["koerper", "Körperwerte"], ["checkin", "Check-ins"], ["rekorde", "Rekorde"]];
   return (
     <div className="card">
       <div style={{ fontWeight: 600 }}>Daten exportieren</div>
       <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-        {files.map(([k, l]) => <a key={k} className="pill" style={{ display: "inline-flex", alignItems: "center", textDecoration: "none" }} href={`/api/export/${k}.csv`} download>{l}</a>)}
+        {files.map(([k, l]) => <a key={k} className="pill" style={{ display: "inline-flex", alignItems: "center", textDecoration: "none" }} href={`/api/export/${k}.csv`} download onClick={(e) => isNativeApp() && (e.preventDefault(), share(k))}>{l}</a>)}
       </div>
       <div className="small muted">CSV mit Semikolon, öffnet direkt in Excel oder Numbers.</div>
     </div>

@@ -13,6 +13,12 @@ export type Env = {
   /** Strava-API-App (strava.com/settings/api). Ohne beide Werte ist Strava aus. */
   STRAVA_CLIENT_ID?: string;
   STRAVA_CLIENT_SECRET?: string;
+  /** Apple-Push für die iPhone-App: Inhalt der .p8-Datei, Key ID und Team ID. Ohne alle drei ist Apple-Push aus. */
+  APNS_KEY?: string;
+  APNS_KEY_ID?: string;
+  APPLE_TEAM_ID?: string;
+  /** Wer gemeldete Inhalte sieht und entfernen darf. */
+  ADMIN_EMAIL?: string;
 };
 
 export type User = {

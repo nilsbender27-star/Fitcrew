@@ -24,6 +24,16 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSHealthShareUsageDescription</key>
+	<string>FitCrew liest Trainings, Schritte, Ruhepuls, Schlaf, Gewicht und Körperfett, um deine Erholung und deinen Fortschritt zu zeigen. Freunde sehen davon nur, was du freigibst.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>FitCrew zeigt dir das Laufwetter an deinem Standort.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Damit du Fotos zu deinen Trainings aufnehmen kannst.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Damit du Sätze im Kraft-Log per Sprache eintragen kannst.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Damit FitCrew gesprochene Sätze in dein Kraft-Log übernehmen kann.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

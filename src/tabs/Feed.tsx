@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { TabProps } from "../App";
 import { api } from "../api";
 import { parseFile } from "../upload";
+import { block, report } from "./Safety";
 import { Loading, TYPE_LABEL, initials, km, relTime, useLoad } from "../util";
 import { fmtDuration, fmtPace } from "../../shared/logic";
 
@@ -10,7 +11,7 @@ type Activity = {
   startTime: string; durationS: number | null; distanceM: number | null; elevationM: number | null; avgHr: number | null;
   route: [number, number][] | null;
   reactions: { kind: string; count: number; mine: boolean }[];
-  comments: { id: number; name: string; mine: boolean; text: string }[];
+  comments: { id: number; userId: number; name: string; mine: boolean; text: string }[];
 };
 type FeedData = {
   recap: { from: string; to: string; totalKm: number; count: number; topKm: { name: string; km: number } | null; topHm: { name: string; hm: number } | null } | null;
@@ -138,6 +139,8 @@ function ActivityCard({ a, reload, notify }: { a: Activity; reload: () => void; 
             <div key={c.id} className="comment row">
               <div className="grow"><b>{c.name}</b> <span style={{ color: "#c9cdd4" }}>{c.text}</span></div>
               {c.mine && <button className="btn danger small" aria-label="Kommentar löschen" onClick={() => act(() => api(`/comments/${c.id}`, { method: "DELETE" }))}>×</button>}
+              {!c.mine && <button className="linkbtn small muted" onClick={() => report("comment", c.id, notify)}>Melden</button>}
+              {!c.mine && <button className="linkbtn small muted" onClick={() => block(c.userId, c.name, notify, reload)}>Blockieren</button>}
             </div>
           ))}
           <form
@@ -154,6 +157,7 @@ function ActivityCard({ a, reload, notify }: { a: Activity; reload: () => void; 
             </label>
             <button className="btn" style={{ alignSelf: "flex-end" }}>Senden</button>
           </form>
+          {!a.mine && <button className="linkbtn small muted" style={{ alignSelf: "flex-start" }} onClick={() => report("activity", a.id, notify)}>Aktivität melden</button>}
           {a.mine && (
             <button className="btn danger small" onClick={() => confirm("Aktivität wirklich löschen?") && act(() => api(`/activities/${a.id}`, { method: "DELETE" }))}>
               Aktivität löschen

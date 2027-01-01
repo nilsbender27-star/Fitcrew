@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { TabProps } from "../App";
 import { api } from "../api";
-import { isNativeApp } from "../pwa";
+import { isNativeApp } from "../native";
 import { Loading, TYPE_LABEL, todayIso, useLoad } from "../util";
 import { CalendarBar, useCalendars, type Calendars } from "./CalendarShare";
 import { addDays, weekStart } from "../../shared/logic";

@@ -8,7 +8,9 @@ import { requireUser } from "./auth";
 import { encrypt } from "./crypto";
 import type { AppEnv, Env, User } from "./env";
 import { GarminError, backfillUser, exchangeKey, syncAll, syncUser } from "./garmin";
-import { isPushEndpoint, notifyUser, pushEnabled, type PushMessage } from "./push";
+import { apnsEnabled, isApnsToken } from "./apns";
+import { isPushEndpoint, notifyUser, pushEnabled, webPushEnabled, type PushMessage } from "./push";
+import { blockedIds, isAdmin, registerSafety, unfriendStatements } from "./safety";
 import { checkinOf, hourly, registerFeatures, sendReminders, settingsOf } from "./features";
 import { checkinHint, combineRecovery } from "../shared/checkin";
 import { StravaError, authorizeUrl, backfillStrava, connect as connectStrava, disconnect as disconnectStrava, stravaEnabled, syncStravaAll, syncStravaUser } from "./strava";
@@ -132,6 +134,7 @@ app.get("/me", (c) => {
     garmin: { connected: !!u.garmin_key_enc, lastSync: u.garmin_last_sync, lastError: u.garmin_last_error },
     strava: { available: stravaEnabled(c.env), connected: !!u.strava_refresh_enc, lastSync: u.strava_last_sync, lastError: u.strava_last_error },
     healthHook: { active: !!u.health_hook_hash, last: u.health_hook_last },
+    admin: isAdmin(c.env, u),
   });
 });
 
@@ -279,11 +282,11 @@ function push(c: { env: Env; req: { url: string }; executionCtx: { waitUntil(p: 
 }
 
 app.get("/push", async (c) => {
-  return c.json({ enabled: pushEnabled(c.env), publicKey: pushEnabled(c.env) ? c.env.VAPID_PUBLIC_KEY : null });
+  return c.json({ enabled: webPushEnabled(c.env), apns: apnsEnabled(c.env), publicKey: webPushEnabled(c.env) ? c.env.VAPID_PUBLIC_KEY : null });
 });
 
 app.post("/push/subscribe", async (c) => {
-  if (!pushEnabled(c.env)) throw new HttpError(400, "Push ist auf dem Server nicht eingerichtet");
+  if (!webPushEnabled(c.env)) throw new HttpError(400, "Push ist auf dem Server nicht eingerichtet");
   const b = await body(c);
   const endpoint = str(b.endpoint, "Endpoint", 1000)!;
   if (!isPushEndpoint(endpoint)) throw new HttpError(400, "Unbekannter Push-Dienst");
@@ -302,6 +305,20 @@ app.post("/push/subscribe", async (c) => {
 app.post("/push/unsubscribe", async (c) => {
   const b = await body(c);
   await c.env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?").bind(str(b.endpoint, "Endpoint", 1000), c.get("user").id).run();
+  return c.json({ ok: true });
+});
+
+// iPhone-App: Gerät für Apple-Push an- und abmelden
+app.post("/push/apns", async (c) => {
+  if (!apnsEnabled(c.env)) throw new HttpError(400, "Mitteilungen für die iPhone-App sind auf dem Server noch nicht eingerichtet");
+  const token = str((await body(c)).token, "Gerät", 200)!.toLowerCase();
+  if (!isApnsToken(token)) throw new HttpError(400, "Gerät ist ungültig");
+  await c.env.DB.prepare("INSERT INTO apns_devices (token, user_id) VALUES (?, ?) ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id").bind(token, c.get("user").id).run();
+  return c.json({ ok: true });
+});
+
+app.delete("/push/apns/:token", async (c) => {
+  await c.env.DB.prepare("DELETE FROM apns_devices WHERE token = ? AND user_id = ?").bind(c.req.param("token").toLowerCase(), c.get("user").id).run();
   return c.json({ ok: true });
 });
 
@@ -349,7 +366,8 @@ app.post("/friends/request", async (c) => {
   const code = str(b.code, "Code", 20)!.toUpperCase();
   const u = c.get("user");
   const other = await c.env.DB.prepare("SELECT id, name FROM users WHERE invite_code = ?").bind(code).first<{ id: number; name: string }>();
-  if (!other) throw new HttpError(404, "Diesen Code gibt es nicht");
+  // Blockierte erfahren nicht, dass sie blockiert sind
+  if (!other || (await blockedIds(c.env.DB, u.id)).has(other.id)) throw new HttpError(404, "Diesen Code gibt es nicht");
   if (other.id === u.id) throw new HttpError(400, "Das ist dein eigener Code");
   const existing = await c.env.DB.prepare(
     "SELECT * FROM friendships WHERE (requester_id = ?1 AND addressee_id = ?2) OR (requester_id = ?2 AND addressee_id = ?1)",
@@ -381,16 +399,7 @@ app.post("/friends/:id/accept", async (c) => {
 });
 
 app.delete("/friends/:id", async (c) => {
-  const other = Number(c.req.param("id"));
-  const me = c.get("user").id;
-  await c.env.DB.batch([
-    c.env.DB.prepare("DELETE FROM friendships WHERE (requester_id = ?1 AND addressee_id = ?2) OR (requester_id = ?2 AND addressee_id = ?1)").bind(me, other),
-    c.env.DB.prepare("DELETE FROM shares WHERE (owner_id = ?1 AND viewer_id = ?2) OR (owner_id = ?2 AND viewer_id = ?1)").bind(me, other),
-    c.env.DB.prepare("DELETE FROM plan_members WHERE user_id = ?2 AND plan_id IN (SELECT id FROM plans WHERE owner_id = ?1)").bind(me, other),
-    c.env.DB.prepare("DELETE FROM plan_members WHERE user_id = ?1 AND plan_id IN (SELECT id FROM plans WHERE owner_id = ?2)").bind(me, other),
-    c.env.DB.prepare("DELETE FROM meetup_participants WHERE user_id = ?2 AND meetup_id IN (SELECT id FROM meetups WHERE creator_id = ?1)").bind(me, other),
-    c.env.DB.prepare("DELETE FROM meetup_participants WHERE user_id = ?1 AND meetup_id IN (SELECT id FROM meetups WHERE creator_id = ?2)").bind(me, other),
-  ]);
+  await c.env.DB.batch(unfriendStatements(c.env.DB, c.get("user").id, Number(c.req.param("id"))));
   return c.json({ ok: true });
 });
 
@@ -435,6 +444,8 @@ app.get("/feed", async (c) => {
   if (ids.length) {
     reactions = (await db.prepare(`SELECT * FROM reactions WHERE activity_id IN (${inList(ids)})`).bind(...ids).all<(typeof reactions)[number]>()).results;
     comments = (await db.prepare(`SELECT * FROM comments WHERE activity_id IN (${inList(ids)}) ORDER BY created_at`).bind(...ids).all<(typeof comments)[number]>()).results;
+    const blocked = await blockedIds(db, me);
+    comments = comments.filter((x) => !blocked.has(x.user_id));
   }
   const commenterIds = [...new Set(comments.map((x) => x.user_id))].filter((id) => !users.has(id));
   const more = await usersById(db, commenterIds);
@@ -486,7 +497,7 @@ app.get("/feed", async (c) => {
         count: reactions.filter((r) => r.activity_id === a.id && r.kind === kind).length,
         mine: reactions.some((r) => r.activity_id === a.id && r.kind === kind && r.user_id === me),
       })),
-      comments: comments.filter((x) => x.activity_id === a.id).map((x) => ({ id: x.id, name: nameOf(x.user_id), mine: x.user_id === me, text: x.text })),
+      comments: comments.filter((x) => x.activity_id === a.id).map((x) => ({ id: x.id, userId: x.user_id, name: nameOf(x.user_id), mine: x.user_id === me, text: x.text })),
     })),
   });
 });
@@ -1051,7 +1062,8 @@ app.get("/calendar", async (c) => {
   const people = [me, ...scope.members];
   const names = await usersById(db, [...new Set([...people, ...rows.map((m) => m.creator_id), ...parts.map((p) => p.user_id)])]);
   const cals = await calendarNames(db, rows.flatMap((m) => (m.calendar_id != null ? [m.calendar_id] : [])));
-  const events = rows.filter((m) => canSeeMeetup(m, me, scope.memberOf, parts)).map((m) => meetupOut(m, me, scope.memberOf, parts, names, cals));
+  const blocked = await blockedIds(db, me);
+  const events = rows.filter((m) => !blocked.has(m.creator_id) && canSeeMeetup(m, me, scope.memberOf, parts)).map((m) => meetupOut(m, me, scope.memberOf, parts, names, cals));
   const extra = [...new Set(events.map((e) => e.ownerId))].filter((id) => !people.includes(id));
   return c.json({
     from,
@@ -1076,7 +1088,8 @@ async function invitable(db: D1Database, me: number): Promise<number[]> {
     .prepare("SELECT DISTINCT user_id FROM calendar_members WHERE status = 'member' AND user_id != ?1 AND calendar_id IN (SELECT calendar_id FROM calendar_members WHERE user_id = ?1 AND status = 'member')")
     .bind(me)
     .all<{ user_id: number }>();
-  return [...new Set([...friends, ...results.map((r) => r.user_id)])];
+  const blocked = await blockedIds(db, me);
+  return [...new Set([...friends, ...results.map((r) => r.user_id)])].filter((id) => !blocked.has(id));
 }
 
 async function inviteList(db: D1Database, me: number, raw: unknown): Promise<number[]> {
@@ -1218,7 +1231,7 @@ async function calendarInvitees(db: D1Database, me: number, b: Record<string, un
   if (b.code) {
     const code = str(b.code, "Code", 20)!.toUpperCase();
     const u = await db.prepare("SELECT id FROM users WHERE invite_code = ?").bind(code).first<{ id: number }>();
-    if (!u) throw new HttpError(404, "Diesen Code gibt es nicht");
+    if (!u || (await blockedIds(db, me)).has(u.id)) throw new HttpError(404, "Diesen Code gibt es nicht");
     if (u.id === me) throw new HttpError(400, "Das ist dein eigener Code");
     if (!ids.includes(u.id)) ids.push(u.id);
   }
@@ -1447,6 +1460,7 @@ app.get("/challenges", async (c) => {
 
 // Tagesplaner, Rekorde, Challenges mit Freunden, Körperwerte, Jahresrückblick, Plan-Generator, Export, ...
 const features = registerFeatures(app, { HttpError, body, str, date, numIn, friendIds, visibleOwners, usersById, push, today });
+registerSafety(app, { HttpError, body, str, push, visibleOwners });
 
 export default {
   fetch: app.fetch,

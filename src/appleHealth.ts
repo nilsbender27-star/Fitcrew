@@ -135,22 +135,23 @@ export async function importAppleHealth(file: File, sinceYears: number, progress
   for (const [d, v] of rhr) days.set(d, { ...days.get(d), date: d, restingHr: v });
   for (const [d, m] of sleep) days.set(d, { ...days.get(d), date: d, sleepS: Math.round(Math.min(maxOf(m), 86400)) });
   const w = workouts.filter((x) => !x.distanceM || x.distanceM < 2_000_000);
-  const items: { kind: "workouts" | "days" | "body"; row: unknown }[] = [
-    ...w.map((row) => ({ kind: "workouts" as const, row })),
-    ...[...days.values()].map((row) => ({ kind: "days" as const, row })),
-    ...[...body.values()].map((row) => ({ kind: "body" as const, row })),
+  await uploadHealth({ workouts: w, days: [...days.values()], body: [...body.values()] }, { progress });
+  return { workouts: w.length, days: days.size, body: body.size };
+}
+
+export type HealthRows = { workouts: Workout[]; days: Day[]; body: BodyRow[] };
+
+/** Schickt Trainings und Tageswerte in Paketen an den Server. live = laufender Abgleich aus der iPhone-App. */
+export async function uploadHealth(rows: HealthRows, { progress, live = false }: { progress?: (msg: string) => void; live?: boolean } = {}) {
+  const items: { kind: keyof HealthRows; row: unknown }[] = [
+    ...rows.workouts.map((row) => ({ kind: "workouts" as const, row })),
+    ...rows.days.map((row) => ({ kind: "days" as const, row })),
+    ...rows.body.map((row) => ({ kind: "body" as const, row })),
   ];
   for (let i = 0; i < items.length; i += 400) {
     const chunk = items.slice(i, i + 400);
-    progress(`Speichere … ${Math.min(items.length, i + 400)} von ${items.length}`);
-    await api("/import/apple-health", {
-      body: {
-        workouts: chunk.filter((x) => x.kind === "workouts").map((x) => x.row),
-        days: chunk.filter((x) => x.kind === "days").map((x) => x.row),
-        body: chunk.filter((x) => x.kind === "body").map((x) => x.row),
-        last: i + 400 >= items.length,
-      },
-    });
+    const of = (kind: keyof HealthRows) => chunk.filter((x) => x.kind === kind).map((x) => x.row);
+    progress?.(`Speichere … ${Math.min(items.length, i + 400)} von ${items.length}`);
+    await api("/import/apple-health", { body: { workouts: of("workouts"), days: of("days"), body: of("body"), live, last: i + 400 >= items.length } });
   }
-  return { workouts: w.length, days: days.size, body: body.size };
 }

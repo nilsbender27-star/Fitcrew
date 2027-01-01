@@ -1,3 +1,4 @@
+import { apnsEnabled, notifyApns } from "./apns";
 import type { Env } from "./env";
 
 // Web Push (RFC 8030) mit Verschlüsselung nach RFC 8291 (aes128gcm) und VAPID (RFC 8292).
@@ -89,11 +90,17 @@ export function isPushEndpoint(endpoint: string): boolean {
   }
 }
 
-export const pushEnabled = (env: Env) => !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY);
+export const webPushEnabled = (env: Env) => !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY);
+/** Mindestens ein Weg (Web-Push oder Apple-Push) ist eingerichtet. */
+export const pushEnabled = (env: Env) => webPushEnabled(env) || apnsEnabled(env);
 
 /** Schickt eine Mitteilung an alle Geräte einer Person. Abgelaufene Abos werden gelöscht. */
 export async function notifyUser(env: Env, userId: number, msg: PushMessage, subject: string): Promise<number> {
-  if (!pushEnabled(env)) return 0;
+  return (await notifyWeb(env, userId, msg, subject)) + (await notifyApns(env, userId, msg));
+}
+
+async function notifyWeb(env: Env, userId: number, msg: PushMessage, subject: string): Promise<number> {
+  if (!webPushEnabled(env)) return 0;
   const { results } = await env.DB.prepare("SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?").bind(userId).all<Subscription>();
   let sent = 0;
   for (const sub of results) {

@@ -9,10 +9,12 @@ import Health from "./tabs/Health";
 import Friends from "./tabs/Friends";
 import Profile from "./tabs/Profile";
 import { isIos, isStandalone } from "./pwa";
+import { isNativeApp, startNative } from "./native";
 
 export type Me = { id: number; email: string; name: string; inviteCode: string; garmin: { connected: boolean; lastSync: string | null; lastError: string | null };
   strava: { available: boolean; connected: boolean; lastSync: string | null; lastError: string | null };
   healthHook: { active: boolean; last: string | null };
+  admin?: boolean;
 };
 
 // Jede Ansicht mit ihrer Überschrift. Die Adressen (#feed, #chall, …) bleiben gleich, damit Links aus Mitteilungen weiter passen.
@@ -48,7 +50,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const me = useLoad<Me>("/me");
   const [offline, setOffline] = useState(!navigator.onLine);
-  const [installHint, setInstallHint] = useState(() => isIos() && !isStandalone() && !localStorage.getItem("fitcrew-install-hint"));
+  const [installHint, setInstallHint] = useState(() => isIos() && !isNativeApp() && !isStandalone() && !localStorage.getItem("fitcrew-install-hint"));
 
   useEffect(() => {
     const fromCache = (e: Event) => setOffline((e as CustomEvent<boolean>).detail);
@@ -57,15 +59,20 @@ export default function App() {
     // Tipp auf eine Mitteilung, während die App schon offen ist
     const open = (e: MessageEvent) => {
       if (e.data?.type !== "open") return;
-      const t = new URL(e.data.url).hash.slice(1) as Tab;
+      openUrl(e.data.url);
+    };
+    const openUrl = (url: string) => {
+      const t = new URL(url, location.origin).hash.slice(1) as Tab;
       if (TABS.some((x) => x[0] === t)) setTab(t);
       me.reload();
     };
+    const stopNative = startNative(openUrl, me.reload);
     window.addEventListener("fitcrew-offline", fromCache);
     window.addEventListener("offline", off);
     window.addEventListener("online", on);
     navigator.serviceWorker?.addEventListener("message", open);
     return () => {
+      stopNative();
       window.removeEventListener("fitcrew-offline", fromCache);
       window.removeEventListener("offline", off);
       window.removeEventListener("online", on);

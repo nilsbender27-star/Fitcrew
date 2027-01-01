@@ -1,0 +1,107 @@
+# Baut die iPhone-App (ios-app/) auf einem Mac-Rechner von GitHub.
+#   Bei jeder Änderung an ios-app/: nur bauen und prüfen, ohne Apple-Konto.
+#   Von Hand (Actions → iPhone-App → Run workflow, Haken bei TestFlight): zusätzlich signieren und hochladen.
+# Nötige Secrets fürs Hochladen: APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (siehe ios-app/ANLEITUNG.md).
+name: iPhone-App
+
+on:
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: Zu TestFlight hochladen
+        type: boolean
+        default: true
+  push:
+    branches: [main, "claude/**"]
+    paths:
+      - "ios-app/**"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  app:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios-app
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Neuestes Xcode wählen
+        run: |
+          app=$(ls -d /Applications/Xcode_[0-9]*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$app"
+          xcodebuild -version
+
+      - name: Capacitor installieren und iOS-Projekt synchronisieren
+        run: |
+          npm ci
+          npx cap sync ios
+
+      # Erst ohne Signatur archivieren: So braucht es kein registriertes Gerät im Apple-Konto.
+      # Die Ad-hoc-Signatur trägt die Berechtigungen (Health, Push) ein, beim Hochladen ersetzt Xcode sie durch die echte.
+      - name: App bauen
+        run: |
+          xcodebuild archive \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath build/FitCrew.xcarchive \
+            MARKETING_VERSION=1.0 \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGNING_ALLOWED=NO
+          APP=build/FitCrew.xcarchive/Products/Applications/App.app
+          codesign --force --sign - --entitlements ios/App/App/App.entitlements "$APP"
+          codesign -d --entitlements - "$APP" 2>&1 | tee build/entitlements.txt
+          grep -q com.apple.developer.healthkit build/entitlements.txt
+          grep -q aps-environment build/entitlements.txt
+          test -f "$APP/PrivacyInfo.xcprivacy"
+
+      - name: Als .ipa verpacken
+        run: |
+          mkdir Payload
+          cp -R build/FitCrew.xcarchive/Products/Applications/App.app Payload/
+          zip -qry FitCrew.ipa Payload
+          ls -lh FitCrew.ipa
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: FitCrew-ipa
+          path: ios-app/FitCrew.ipa
+          retention-days: 14
+
+      - name: Zu TestFlight hochladen
+        if: github.event_name == 'workflow_dispatch' && inputs.testflight
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          for v in TEAM_ID KEY_ID ISSUER_ID KEY_P8; do
+            [ -n "${!v}" ] || { echo "::error::Es fehlt noch ein Secret ($v), siehe ios-app/ANLEITUNG.md"; exit 1; }
+          done
+          KEY="$RUNNER_TEMP/AuthKey.p8"
+          trap 'rm -f "$KEY"' EXIT
+          (umask 077; printf '%s\n' "$KEY_P8" > "$KEY")
+          plutil -insert teamID -string "$TEAM_ID" ExportOptions.plist
+          xcodebuild -exportArchive \
+            -archivePath build/FitCrew.xcarchive \
+            -exportOptionsPlist ExportOptions.plist \
+            -exportPath build/export \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID"

@@ -27,6 +27,12 @@ export default defineConfig(({ mode }) => ({
       // Strava-API-App von strava.com/settings/api (optional). Ohne beide Werte bleibt Strava aus.
       STRAVA_CLIENT_ID: bindings.secret(),
       STRAVA_CLIENT_SECRET: bindings.secret(),
+      // Apple-Push für die iPhone-App (optional), siehe ios-app/ANLEITUNG.md. Ohne alle drei bleibt Apple-Push aus.
+      APNS_KEY: bindings.secret(),
+      APNS_KEY_ID: bindings.secret(),
+      APPLE_TEAM_ID: bindings.secret(),
+      // E-Mail der Person, die gemeldete Inhalte prüft (optional)
+      ADMIN_EMAIL: bindings.secret(),
       // Nur bei "npm run dev": Login ohne Cloudflare Access als diese Person
       // (andere Personen per Header X-Dev-User). In Produktion immer leer.
       DEV_USER_EMAIL: bindings.text(mode === "development" ? "dev@example.com" : ""),
