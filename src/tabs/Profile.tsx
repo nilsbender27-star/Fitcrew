@@ -2,25 +2,29 @@ import { useEffect, useState } from "react";
 import type { TabProps } from "../App";
 import { api } from "../api";
 import { AppleHealth, Appearance, Export, Goals, Reminders } from "./ProfileExtras";
-import { HealthShortcutCard, StravaCard } from "./Sources";
+import { HealthShortcutCard, NativeHealthCard, StravaCard } from "./Sources";
 import { currentSubscription, disablePush, enablePush, isIos, isStandalone, pushSupported } from "../pwa";
+import { disableNativePush, enableNativePush, isNativeApp, nativePushOn } from "../native";
+import { Account, Blocked, DeleteAccount, Reports } from "./Safety";
 
 function Notifications({ notify }: { notify: (msg: string) => void }) {
   const [on, setOn] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
+    if (isNativeApp()) return setOn(nativePushOn());
     currentSubscription().then((s) => setOn(!!s && Notification.permission === "granted"), () => setOn(false));
   }, []);
-  const needsInstall = isIos() && !isStandalone();
+  const native = isNativeApp();
+  const needsInstall = !native && isIos() && !isStandalone();
   const toggle = async () => {
     setBusy(true);
     try {
       if (on) {
-        await disablePush();
+        await (native ? disableNativePush() : disablePush());
         setOn(false);
         notify("Mitteilungen aus");
       } else {
-        await enablePush();
+        await (native ? enableNativePush() : enablePush());
         setOn(true);
         notify("Mitteilungen an");
       }
@@ -45,14 +49,14 @@ function Notifications({ notify }: { notify: (msg: string) => void }) {
     <div className="card">
       <div className="between" style={{ alignItems: "center" }}>
         <div style={{ fontWeight: 600 }}>Mitteilungen</div>
-        {!needsInstall && pushSupported() && (
+        {!needsInstall && (native || pushSupported()) && (
           <button className={"switch" + (on ? " on" : "")} role="switch" aria-checked={!!on} aria-label="Mitteilungen" disabled={busy || on === null} onClick={toggle} />
         )}
       </div>
       <div className="small muted" style={{ lineHeight: 1.45 }}>
         {needsInstall
           ? "Auf dem iPhone gehen Mitteilungen nur, wenn FitCrew auf dem Home-Bildschirm liegt: in Safari Teilen → Zum Home-Bildschirm, dann von dort öffnen."
-          : !pushSupported()
+          : !native && !pushSupported()
             ? "Dieser Browser kann keine Mitteilungen."
             : "Bei Kudos, Kommentaren, Freundschaftsanfragen, Einladungen, neuen Rekorden und Trainings-Erinnerungen. Gilt nur für dieses Gerät."}
       </div>
@@ -129,7 +133,7 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
       <Appearance />
 
       <div className="section">Datenquellen</div>
-      <div className="card">
+      {g.available && <div className="card">
         <div className="between">
           <div style={{ fontWeight: 600 }}>Garmin Connect</div>
           <div className="small" style={{ fontWeight: 600, color: g.connected ? (g.lastError ? "var(--orange)" : "var(--green)") : "var(--muted)" }}>
@@ -173,7 +177,7 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
           </label>
           <button className="btn" disabled={busy || !key.trim()}>{busy ? "Prüfe …" : g.connected ? "Schlüssel ersetzen" : "Garmin verbinden"}</button>
         </form>
-      </div>
+      </div>}
       <div className="card">
         <div className="between"><div style={{ fontWeight: 600 }}>Datei-Upload</div><div className="small muted">immer möglich</div></div>
         <div className="small muted" style={{ lineHeight: 1.45 }}>
@@ -181,9 +185,15 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
         </div>
       </div>
       <StravaCard me={me} notify={notify} reloadMe={reloadMe} />
-      <HealthShortcutCard me={me} notify={notify} reloadMe={reloadMe} />
+      {isNativeApp() ? <NativeHealthCard notify={notify} reloadMe={reloadMe} /> : <HealthShortcutCard me={me} notify={notify} reloadMe={reloadMe} />}
       <AppleHealth notify={notify} />
-      <Export />
+      <Export notify={notify} />
+
+      <div className="section">Konto</div>
+      {me.admin && <Reports notify={notify} />}
+      <Blocked notify={notify} />
+      <Account me={me} notify={notify} />
+      <DeleteAccount via={me.via} notify={notify} />
     </>
   );
 }

@@ -1,0 +1,20 @@
+{
+  "appId": "de.nilsbender.fitcrew",
+  "appName": "FitCrew",
+  "webDir": "www",
+  "server": {
+    "url": "https://fitcrew.nilsbender27.workers.dev",
+    "allowNavigation": [
+      "fitcrew.nilsbender27.workers.dev",
+      "fitcrew-nils.cloudflareaccess.com",
+      "*.cloudflareaccess.com",
+      "www.strava.com",
+      "appleid.apple.com"
+    ],
+    "errorPath": "index.html"
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0F1115"
+  }
+}

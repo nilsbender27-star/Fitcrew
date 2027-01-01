@@ -13,6 +13,20 @@ export type Env = {
   /** Strava-API-App (strava.com/settings/api). Ohne beide Werte ist Strava aus. */
   STRAVA_CLIENT_ID?: string;
   STRAVA_CLIENT_SECRET?: string;
+  /** Apple-Push für die iPhone-App: Inhalt der .p8-Datei, Key ID und Team ID. Ohne alle drei ist Apple-Push aus. */
+  APNS_KEY?: string;
+  APNS_KEY_ID?: string;
+  APPLE_TEAM_ID?: string;
+  /** Wer gemeldete Inhalte sieht und entfernen darf. */
+  ADMIN_EMAIL?: string;
+  /** „Mit Apple anmelden“: Services ID und eigener Schlüssel. Ohne diese Werte (und APPLE_TEAM_ID) ist der Login aus. */
+  APPLE_SERVICES_ID?: string;
+  APPLE_SIGNIN_KEY?: string;
+  APPLE_SIGNIN_KEY_ID?: string;
+  /** Testzugang für Apples Prüfer, mindestens 16 Zeichen. Leer = aus. */
+  REVIEW_PASSWORD?: string;
+  /** Name, Anschrift und E-Mail für /datenschutz und /support. */
+  LEGAL_CONTACT?: string;
 };
 
 export type User = {
@@ -34,6 +48,9 @@ export type User = {
   strava_last_error: string | null;
   health_hook_hash: string | null;
   health_hook_last: string | null;
+  apple_sub: string | null;
+  apple_refresh_enc: string | null;
+  consent_at: string | null;
 };
 
-export type AppEnv = { Bindings: Env; Variables: { user: User } };
+export type AppEnv = { Bindings: Env; Variables: { user: User; via: "access" | "session" } };

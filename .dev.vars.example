@@ -8,3 +8,18 @@ VAPID_PRIVATE_KEY=
 # Optional, für Strava: Client ID und Client Secret von strava.com/settings/api
 STRAVA_CLIENT_ID=
 STRAVA_CLIENT_SECRET=
+
+# Optional, für Mitteilungen in der iPhone-App: Inhalt der .p8-Datei (Zeilenumbrüche als \n), Key ID, Team ID
+APNS_KEY=
+APNS_KEY_ID=
+APPLE_TEAM_ID=
+
+# Optional: wer gemeldete Inhalte prüft
+ADMIN_EMAIL=
+
+# Optional, für den App Store: „Mit Apple anmelden“, Testzugang für Prüfer, Kontakt auf /datenschutz
+APPLE_SERVICES_ID=
+APPLE_SIGNIN_KEY=
+APPLE_SIGNIN_KEY_ID=
+REVIEW_PASSWORD=
+LEGAL_CONTACT=

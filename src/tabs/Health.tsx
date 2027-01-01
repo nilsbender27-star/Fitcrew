@@ -45,7 +45,7 @@ function HealthToday({ me, go }: TabProps) {
       <div className="empty">
         Noch keine Garmin-Werte.
         <br />
-        {me.garmin.connected ? "Der nächste Sync läuft zur vollen Stunde." : <button className="btn" style={{ marginTop: 12 }} onClick={() => go("profile")}>Garmin verbinden</button>}
+        {me.garmin.connected ? "Der nächste Sync läuft zur vollen Stunde." : !me.garmin.available ? "Verbinde Apple Health unter Mein Profil." : <button className="btn" style={{ marginTop: 12 }} onClick={() => go("profile")}>Garmin verbinden</button>}
       </div>
     );
   }

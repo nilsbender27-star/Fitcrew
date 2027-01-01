@@ -20,6 +20,7 @@ export type Helpers = {
   HttpError: new (status: number, message: string) => Error;
   body: (c: { req: { json: () => Promise<unknown> } }) => Promise<Record<string, unknown>>;
   str: (v: unknown, field: string, max?: number, required?: boolean) => string | null;
+  publicStr: (v: unknown, field: string, max?: number, required?: boolean) => string | null;
   date: (v: unknown, field?: string) => string;
   numIn: (v: unknown, field: string, min: number, max: number) => number;
   friendIds: (db: D1Database, userId: number) => Promise<number[]>;
@@ -121,7 +122,7 @@ export async function checkRecords(env: Env, userId: number, today: string, orig
 export async function sendReminders(env: Env, origin: string, now = new Date()): Promise<number> {
   if (!pushEnabled(env)) return 0;
   const db = env.DB;
-  const { results: users } = await db.prepare("SELECT DISTINCT user_id AS id FROM push_subscriptions").all<{ id: number }>();
+  const { results: users } = await db.prepare("SELECT user_id AS id FROM push_subscriptions UNION SELECT user_id AS id FROM apns_devices").all<{ id: number }>();
   let sent = 0;
   for (const { id } of users) {
     const s = await settingsOf(db, id);
@@ -642,7 +643,7 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
     const mode = b.mode === "team" ? "team" : "versus";
     const target = mode === "team" ? numIn(b.target, "Gemeinsames Ziel", 1, 100_000_000) : null;
     const ch = await db.prepare("INSERT INTO friend_challenges (creator_id, title, metric, start_date, end_date, mode, target) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id")
-      .bind(me, str(b.title, "Titel", 80), metric, start, end, mode, target).first<{ id: number }>();
+      .bind(me, h.publicStr(b.title, "Titel", 80), metric, start, end, mode, target).first<{ id: number }>();
     await db.batch(ids.map((uid) => db.prepare("INSERT INTO friend_challenge_members (challenge_id, user_id, status) VALUES (?, ?, 'invited')").bind(ch!.id, uid)));
     for (const uid of ids) push(c, uid, { title: "Neue Challenge", body: `${c.get("user").name} fordert dich heraus: ${String(b.title).slice(0, 80)}`, url: "/#chall", tag: `ch-${ch!.id}` });
     return c.json({ id: ch!.id });
@@ -932,6 +933,8 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
     const me = c.get("user").id;
     const db = c.env.DB;
     const arr = (k: string) => (Array.isArray(b[k]) ? (b[k] as Record<string, unknown>[]) : []);
+    // live: laufender Abgleich aus der iPhone-App. Ohne Garmin gilt dann der neueste Wert, sonst bliebe der heutige Tag beim ersten Stand stehen.
+    const live = b.live === true && !c.get("user").garmin_key_enc;
     const workouts = arr("workouts"), days = arr("days"), bodyRows = arr("body");
     if (workouts.length + days.length + bodyRows.length > 500) throw new HttpError(400, "Zu viele Einträge auf einmal");
     const TYPES = ["run", "ride", "swim", "strength", "walk", "hike", "other"];
@@ -956,7 +959,9 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
       const sleep = d.sleepS == null ? null : Math.round(numIn(d.sleepS, "Schlaf", 0, 86400));
       stmts.push(db.prepare(
         `INSERT INTO daily_metrics (user_id, date, steps, resting_hr, sleep_s) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (user_id, date) DO UPDATE SET steps = COALESCE(steps, excluded.steps), resting_hr = COALESCE(resting_hr, excluded.resting_hr), sleep_s = COALESCE(sleep_s, excluded.sleep_s)`,
+         ON CONFLICT (user_id, date) DO UPDATE SET ${live
+           ? "steps = MAX(COALESCE(steps, 0), COALESCE(excluded.steps, 0)), resting_hr = COALESCE(excluded.resting_hr, resting_hr), sleep_s = COALESCE(excluded.sleep_s, sleep_s)"
+           : "steps = COALESCE(steps, excluded.steps), resting_hr = COALESCE(resting_hr, excluded.resting_hr), sleep_s = COALESCE(sleep_s, excluded.sleep_s)"}`,
       ).bind(me, dd, steps, rhr, sleep));
     }
     for (const r of bodyRows) {

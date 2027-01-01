@@ -7,7 +7,7 @@ export default defineConfig(({ mode }) => ({
     entrypoint: "worker/index.ts",
     assets: {
       notFoundHandling: "single-page-application",
-      runWorkerFirst: ["/api/*"],
+      runWorkerFirst: ["/api/*", "/datenschutz", "/support"],
     },
     // Garmin-Sync, Rekorde und Challenges jede Stunde zur Minute 7, Trainings-Erinnerungen alle 15 Minuten
     triggers: [triggers.scheduled({ schedule: "7 * * * *" }), triggers.scheduled({ schedule: "*/15 * * * *" })],
@@ -27,6 +27,18 @@ export default defineConfig(({ mode }) => ({
       // Strava-API-App von strava.com/settings/api (optional). Ohne beide Werte bleibt Strava aus.
       STRAVA_CLIENT_ID: bindings.secret(),
       STRAVA_CLIENT_SECRET: bindings.secret(),
+      // Apple-Push für die iPhone-App (optional), siehe ios-app/ANLEITUNG.md. Ohne alle drei bleibt Apple-Push aus.
+      APNS_KEY: bindings.secret(),
+      APNS_KEY_ID: bindings.secret(),
+      APPLE_TEAM_ID: bindings.secret(),
+      // E-Mail der Person, die gemeldete Inhalte prüft (optional)
+      ADMIN_EMAIL: bindings.secret(),
+      // „Mit Apple anmelden“, Testzugang für Apples Prüfer und Kontakt für /datenschutz (alle optional), siehe ios-app/APPSTORE.md
+      APPLE_SERVICES_ID: bindings.secret(),
+      APPLE_SIGNIN_KEY: bindings.secret(),
+      APPLE_SIGNIN_KEY_ID: bindings.secret(),
+      REVIEW_PASSWORD: bindings.secret(),
+      LEGAL_CONTACT: bindings.secret(),
       // Nur bei "npm run dev": Login ohne Cloudflare Access als diese Person
       // (andere Personen per Header X-Dev-User). In Produktion immer leer.
       DEV_USER_EMAIL: bindings.text(mode === "development" ? "dev@example.com" : ""),

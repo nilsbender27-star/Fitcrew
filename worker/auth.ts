@@ -1,9 +1,16 @@
+import type { Context } from "hono";
+import { getCookie } from "hono/cookie";
 import { createMiddleware } from "hono/factory";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { AppEnv, Env, User } from "./env";
+import { sha256Hex } from "./healthHook";
 
 // Login läuft über Cloudflare Access (kostenlos bis 50 Personen). Access legt sich vor die
 // ganze App und schickt jedem Request ein signiertes JWT mit. Wir prüfen Signatur und Audience.
+// Ohne Access-Token gilt das eigene Sitzungs-Cookie aus worker/login.ts („Mit Apple anmelden“).
+
+export const SESSION_COOKIE = "__Host-fitcrew";
+export const SESSION_DAYS = 180;
 
 let jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 let jwksDomain = "";
@@ -39,7 +46,11 @@ async function findOrCreate(db: D1Database, email: string): Promise<User> {
   const existing = await db.prepare("SELECT * FROM users WHERE email = ?").bind(email).first<User>();
   if (existing) return existing;
   const raw = email.split("@")[0].replace(/[._-]+/g, " ").trim();
-  const name = raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : "Neu";
+  return createUser(db, email, raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : "Neu");
+}
+
+/** Legt ein Konto an. Gibt es die E-Mail durch einen parallelen Aufruf schon, kommt dieses Konto zurück. */
+export async function createUser(db: D1Database, email: string, name: string): Promise<User> {
   for (let i = 0; i < 5; i++) {
     try {
       return (await db
@@ -55,14 +66,29 @@ async function findOrCreate(db: D1Database, email: string): Promise<User> {
   throw new Error("Konnte keinen Einladungscode erzeugen");
 }
 
+/** Wer fragt an? Erst Cloudflare Access, sonst das eigene Sitzungs-Cookie. Wirft bei ungültigem Access-Token. */
+export async function sessionUser(c: Context<AppEnv>): Promise<{ user: User; via: "access" | "session" } | null> {
+  const token = getCookie(c, SESSION_COOKIE);
+  const bySession = async () => {
+    if (!token) return null;
+    const user = await c.env.DB.prepare("SELECT u.* FROM auth_sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires_at > ?")
+      .bind(await sha256Hex(token), Math.floor(Date.now() / 1000)).first<User>();
+    return user && { user, via: "session" as const };
+  };
+  const email = await emailFromRequest(c.req.raw, c.env);
+  return email ? { user: await findOrCreate(c.env.DB, email), via: "access" } : bySession();
+}
+
 export const requireUser = createMiddleware<AppEnv>(async (c, next) => {
-  let email: string | null;
+  let found: Awaited<ReturnType<typeof sessionUser>>;
   try {
-    email = await emailFromRequest(c.req.raw, c.env);
-  } catch {
+    found = await sessionUser(c);
+  } catch (e) {
+    console.warn("Login", e);
     return c.json({ error: "Login ungültig" }, 401);
   }
-  if (!email) return c.json({ error: "Nicht angemeldet" }, 401);
-  c.set("user", await findOrCreate(c.env.DB, email));
+  if (!found) return c.json({ error: "Nicht angemeldet" }, 401);
+  c.set("user", found.user);
+  c.set("via", found.via);
   await next();
 });
