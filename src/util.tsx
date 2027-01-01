@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 
 export function useLoad<T>(path: string | null) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState(0);
   const reload = useCallback(async () => {
     if (!path) return;
     try {
@@ -11,12 +12,13 @@ export function useLoad<T>(path: string | null) {
       setError(null);
     } catch (e) {
       setError((e as Error).message);
+      setStatus(e instanceof ApiError ? e.status : 0);
     }
   }, [path]);
   useEffect(() => {
     reload();
   }, [reload]);
-  return { data, error, reload, setData };
+  return { data, error, status, reload, setData };
 }
 
 export const initials = (name: string) =>

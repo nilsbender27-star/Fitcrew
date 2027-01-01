@@ -8,7 +8,8 @@
       "fitcrew.nilsbender27.workers.dev",
       "fitcrew-nils.cloudflareaccess.com",
       "*.cloudflareaccess.com",
-      "www.strava.com"
+      "www.strava.com",
+      "appleid.apple.com"
     ],
     "errorPath": "index.html"
   },

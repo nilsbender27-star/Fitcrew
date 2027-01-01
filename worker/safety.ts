@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import type { AppEnv, Env, User } from "./env";
 import type { Helpers } from "./features";
+import { revokeApple } from "./login";
 import { disconnect } from "./strava";
 
 // Was Apple von Apps mit Inhalten anderer Leute verlangt: melden, blockieren, Konto löschen.
@@ -123,6 +124,7 @@ export function registerSafety(app: Hono<AppEnv>, h: Pick<Helpers, "HttpError" |
     if (b.confirm !== "LÖSCHEN") throw new HttpError(400, "Bitte LÖSCHEN eintippen");
     const u = c.get("user");
     await disconnect(c.env, u); // widerruft auch den Zugriff bei Strava
+    await revokeApple(c.env, u);
     await c.env.DB.prepare("DELETE FROM users WHERE id = ?").bind(u.id).run();
     return c.json({ ok: true });
   });

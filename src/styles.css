@@ -1,4 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap");
 
 :root {
   --bg: #0f1115;
@@ -15,9 +14,9 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--text); font-family: Inter, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: "Inter Variable", system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
 button, input, select, textarea { font: inherit; color: inherit; }
-h1, h2, .display { font-family: "Space Grotesk", sans-serif; letter-spacing: -0.3px; }
+h1, h2, .display { font-family: "Space Grotesk Variable", sans-serif; letter-spacing: -0.3px; }
 
 .app { max-width: 520px; margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column; }
 .top { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: calc(16px + env(safe-area-inset-top)) 20px 12px; display: flex; justify-content: space-between; align-items: center; }
@@ -48,9 +47,9 @@ h1, h2, .display { font-family: "Space Grotesk", sans-serif; letter-spacing: -0.
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .label { font-size: 11px; color: var(--muted); }
-.big { font-family: "Space Grotesk", sans-serif; font-size: 26px; font-weight: 700; }
+.big { font-family: "Space Grotesk Variable", sans-serif; font-size: 26px; font-weight: 700; }
 .value { font-size: 17px; font-weight: 600; }
-.title { font-family: "Space Grotesk", sans-serif; font-size: 18px; font-weight: 700; }
+.title { font-family: "Space Grotesk Variable", sans-serif; font-size: 18px; font-weight: 700; }
 .section { font-weight: 600; margin-top: 6px; }
 .accent { color: var(--accent); }
 .err { color: var(--orange); font-size: 13px; }
@@ -83,7 +82,7 @@ textarea.input { padding: 10px 12px; min-height: 70px; }
 .chart { display: flex; gap: 8px; align-items: flex-end; height: 120px; }
 .chart .col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 10px; color: var(--muted); }
 .chart .col > div.b { width: 100%; border-radius: 4px 4px 0 0; background: var(--bar); }
-.ring { width: 72px; height: 72px; border-radius: 36px; border: 6px solid var(--green); display: flex; align-items: center; justify-content: center; font-family: "Space Grotesk", sans-serif; font-size: 24px; font-weight: 700; flex: none; }
+.ring { width: 72px; height: 72px; border-radius: 36px; border: 6px solid var(--green); display: flex; align-items: center; justify-content: center; font-family: "Space Grotesk Variable", sans-serif; font-size: 24px; font-weight: 700; flex: none; }
 .comment { background: var(--inset); border-radius: 10px; padding: 8px 12px; font-size: 13px; }
 .route { width: 100%; height: 120px; background: var(--inset); border-radius: 12px; display: block; }
 .set { min-height: 36px; border-radius: 8px; border: 1px solid var(--line); background: var(--inset); padding: 0 10px; font-size: 13px; font-weight: 600; cursor: pointer; }
@@ -144,9 +143,9 @@ textarea.input { padding: 10px 12px; min-height: 70px; }
 .tip { position: absolute; top: 0; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font-size: 12px; pointer-events: none; white-space: nowrap; }
 .sheet-bg { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, 0.55); display: flex; align-items: flex-end; justify-content: center; }
 .sheet { width: 100%; max-width: 520px; max-height: 92dvh; overflow: auto; background: var(--bg); border-radius: 20px 20px 0 0; padding: 16px 16px calc(20px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; }
-.timer { font-family: "Space Grotesk", sans-serif; font-size: 56px; font-weight: 700; text-align: center; letter-spacing: -1px; }
+.timer { font-family: "Space Grotesk Variable", sans-serif; font-size: 56px; font-weight: 700; text-align: center; letter-spacing: -1px; }
 .rest-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 4; width: min(488px, calc(100vw - 32px)); background: var(--card); border: 1px solid var(--accent); border-radius: 14px; padding: 8px 12px; display: flex; align-items: center; gap: 10px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); }
-.rest-bar .t { font-family: "Space Grotesk", sans-serif; font-size: 22px; font-weight: 700; min-width: 64px; }
+.rest-bar .t { font-family: "Space Grotesk Variable", sans-serif; font-size: 22px; font-weight: 700; min-width: 64px; }
 .timeline { display: flex; flex-direction: column; gap: 6px; }
 .tl-item { display: flex; gap: 12px; align-items: stretch; }
 .tl-time { width: 48px; flex: none; font-size: 12px; color: var(--muted); padding-top: 12px; text-align: right; }
@@ -201,3 +200,5 @@ textarea.input { padding: 10px 12px; min-height: 70px; }
 .plan-pick button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 .plan-pick-name { font-weight: 700; font-size: 15px; }
 .plan-pick-sub { font-size: 12px; opacity: 0.7; }
+
+.btn.apple { background: #fff; color: #000; display: flex; align-items: center; justify-content: center; gap: 8px; }

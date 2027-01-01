@@ -20,6 +20,7 @@ export type Helpers = {
   HttpError: new (status: number, message: string) => Error;
   body: (c: { req: { json: () => Promise<unknown> } }) => Promise<Record<string, unknown>>;
   str: (v: unknown, field: string, max?: number, required?: boolean) => string | null;
+  publicStr: (v: unknown, field: string, max?: number, required?: boolean) => string | null;
   date: (v: unknown, field?: string) => string;
   numIn: (v: unknown, field: string, min: number, max: number) => number;
   friendIds: (db: D1Database, userId: number) => Promise<number[]>;
@@ -642,7 +643,7 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
     const mode = b.mode === "team" ? "team" : "versus";
     const target = mode === "team" ? numIn(b.target, "Gemeinsames Ziel", 1, 100_000_000) : null;
     const ch = await db.prepare("INSERT INTO friend_challenges (creator_id, title, metric, start_date, end_date, mode, target) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id")
-      .bind(me, str(b.title, "Titel", 80), metric, start, end, mode, target).first<{ id: number }>();
+      .bind(me, h.publicStr(b.title, "Titel", 80), metric, start, end, mode, target).first<{ id: number }>();
     await db.batch(ids.map((uid) => db.prepare("INSERT INTO friend_challenge_members (challenge_id, user_id, status) VALUES (?, ?, 'invited')").bind(ch!.id, uid)));
     for (const uid of ids) push(c, uid, { title: "Neue Challenge", body: `${c.get("user").name} fordert dich heraus: ${String(b.title).slice(0, 80)}`, url: "/#chall", tag: `ch-${ch!.id}` });
     return c.json({ id: ch!.id });

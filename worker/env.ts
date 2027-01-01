@@ -19,6 +19,14 @@ export type Env = {
   APPLE_TEAM_ID?: string;
   /** Wer gemeldete Inhalte sieht und entfernen darf. */
   ADMIN_EMAIL?: string;
+  /** „Mit Apple anmelden“: Services ID und eigener Schlüssel. Ohne diese Werte (und APPLE_TEAM_ID) ist der Login aus. */
+  APPLE_SERVICES_ID?: string;
+  APPLE_SIGNIN_KEY?: string;
+  APPLE_SIGNIN_KEY_ID?: string;
+  /** Testzugang für Apples Prüfer, mindestens 16 Zeichen. Leer = aus. */
+  REVIEW_PASSWORD?: string;
+  /** Name, Anschrift und E-Mail für /datenschutz und /support. */
+  LEGAL_CONTACT?: string;
 };
 
 export type User = {
@@ -40,6 +48,9 @@ export type User = {
   strava_last_error: string | null;
   health_hook_hash: string | null;
   health_hook_last: string | null;
+  apple_sub: string | null;
+  apple_refresh_enc: string | null;
+  consent_at: string | null;
 };
 
-export type AppEnv = { Bindings: Env; Variables: { user: User } };
+export type AppEnv = { Bindings: Env; Variables: { user: User; via: "access" | "session" } };

@@ -47,7 +47,7 @@ export default function Feed({ notify, me, go }: TabProps) {
       {data.activities.length === 0 && (
         <div className="empty">
           Noch keine Aktivitäten.{" "}
-          {!me.garmin.connected && (
+          {!me.garmin.connected && me.garmin.available && (
             <>
               <button className="btn small" style={{ marginTop: 10 }} onClick={() => go("profile")}>Garmin verbinden</button>
               <br />

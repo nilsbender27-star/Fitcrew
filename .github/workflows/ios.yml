@@ -27,7 +27,8 @@ concurrency:
 
 jobs:
   app:
-    runs-on: macos-latest
+    # Intel, weil die Arm-Rechner (macos-latest) im Gratis-Kontingent oft lange ausgebucht sind
+    runs-on: macos-26-intel
     timeout-minutes: 45
     defaults:
       run:

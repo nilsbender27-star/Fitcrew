@@ -64,15 +64,9 @@ Ein öffentlicher Einladungslink geht auch, zählt aber als externer Test: Apple
 
 Mit dem Cloudflare-Secret `ADMIN_EMAIL` (deine Login-E-Mail) siehst du gemeldete Inhalte unter Profil → Konto und kannst sie löschen.
 
-## Was für den öffentlichen App Store noch fehlt
+## Öffentlich im App Store
 
-Drin sind Apple Health, Apple-Push, Konto löschen, Melden und Blockieren. Offen sind:
-
-- ein Login, der für alle geht (bisher lässt Cloudflare Access nur freigegebene E-Mails rein, im Gratis-Plan höchstens 50), und damit auch der Testzugang für Apples Prüfer
-- Datenschutzerklärung und Support-Kontakt auf einer öffentlich erreichbaren Seite
-- ein Filter für anstößige Texte, sobald Fremde mitmachen
-- Garmin: Die Personal API ist für die eigenen Daten gedacht, nicht für eine öffentliche App. Strava muss die App für weitere Nutzer freigeben.
-- Screenshots, Beschreibung und Angaben zum Datenschutz in App Store Connect
+Siehe [APPSTORE.md](APPSTORE.md): Login für alle, Testzugang für Apples Prüfer, Datenschutzseite und die Angaben in App Store Connect.
 
 ## Technik
 

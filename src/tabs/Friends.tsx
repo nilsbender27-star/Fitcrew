@@ -15,7 +15,7 @@ type Data = {
 };
 const SHARE_LABEL: Record<keyof Shares, string> = { activities: "Aktivitäten", plan: "Plan", strength: "Kraft", garmin: "Garmin-Werte", sleep: "Schlaf" };
 
-export default function Friends({ notify }: TabProps) {
+export default function Friends({ me, notify }: TabProps) {
   const { data, error, reload, setData } = useLoad<Data>("/friends");
   const [code, setCode] = useState("");
   const [open, setOpen] = useState<{ id: number; view: "shares" | "profile" } | null>(null);
@@ -55,9 +55,9 @@ export default function Friends({ notify }: TabProps) {
           <div className="grow display accent" style={{ fontSize: 28, fontWeight: 700, letterSpacing: 3 }}>{data.inviteCode}</div>
           <button className="btn ghost small" onClick={share}>Teilen</button>
         </div>
-        <div className="small muted" style={{ lineHeight: 1.45 }}>
+        {me.via === "access" && <div className="small muted" style={{ lineHeight: 1.45 }}>
           Deine Freunde brauchen außerdem Zugang zur App. Den gibst du in Cloudflare Access frei (siehe Anleitung im Repo).
-        </div>
+        </div>}
       </div>
       <form
         className="card"

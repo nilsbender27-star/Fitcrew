@@ -1,8 +1,10 @@
 import { useState } from "react";
+import type { Me } from "../App";
 import { api } from "../api";
 import { disableNativePush, isNativeApp } from "../native";
 import { disablePush } from "../pwa";
 import { useLoad } from "../util";
+import { AppleButton } from "./Login";
 
 type Notify = (m: string) => void;
 
@@ -79,25 +81,57 @@ export function Blocked({ notify }: { notify: Notify }) {
   );
 }
 
-export function DeleteAccount({ notify }: { notify: Notify }) {
+/** Alles auf diesem Gerät löschen und abmelden. */
+async function leave(via: Me["via"]) {
+  localStorage.clear();
+  sessionStorage.clear();
+  if ("caches" in window) for (const k of await caches.keys()) await caches.delete(k);
+  // Bei Cloudflare Access dort abmelden, sonst legt der nächste Aufruf gleich wieder ein leeres Konto an
+  location.replace(via === "access" ? "/cdn-cgi/access/logout" : "/");
+}
+
+const pushOff = () => (isNativeApp() ? disableNativePush() : disablePush()).catch(() => {});
+
+/** Apple verknüpfen, abmelden und die Pflichtseiten. */
+export function Account({ me, notify }: { me: Me; notify: Notify }) {
+  const logout = async () => {
+    try {
+      await pushOff();
+      await api("/auth/logout", { body: {} });
+      await leave(me.via);
+    } catch (e) {
+      notify((e as Error).message);
+    }
+  };
+  return (
+    <div className="card">
+      {me.apple.available && (me.apple.linked
+        ? <div className="between"><div style={{ fontWeight: 600 }}>Mit Apple anmelden</div><div className="small" style={{ fontWeight: 600, color: "var(--green)" }}>verknüpft</div></div>
+        : <>
+            <div className="small muted" style={{ lineHeight: 1.45 }}>Verknüpf dein Konto mit Apple, dann kommst du auch ohne E-Mail-Code rein und behältst alle Daten.</div>
+            <AppleButton label="Mit Apple verknüpfen" href="/api/auth/apple/start?link=1" />
+          </>)}
+      <button className="btn ghost" onClick={logout}>Abmelden</button>
+      <div className="small muted"><a href="/datenschutz" className="muted">Datenschutz</a> · <a href="/support" className="muted">Hilfe und Kontakt</a></div>
+    </div>
+  );
+}
+
+export function DeleteAccount({ via, notify }: { via: Me["via"]; notify: Notify }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const remove = async () => {
     setBusy(true);
     try {
-      await (isNativeApp() ? disableNativePush() : disablePush()).catch(() => {});
+      await pushOff();
       await api("/me", { method: "DELETE", body: { confirm: text.trim() } });
     } catch (e) {
       notify((e as Error).message);
       setBusy(false);
       return;
     }
-    localStorage.clear();
-    sessionStorage.clear();
-    if ("caches" in window) for (const k of await caches.keys()) await caches.delete(k);
-    // Abmelden, sonst legt der nächste Aufruf gleich wieder ein leeres Konto an
-    location.replace("/cdn-cgi/access/logout");
+    await leave(via);
   };
   return (
     <div className="card">

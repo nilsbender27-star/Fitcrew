@@ -5,7 +5,7 @@ import { AppleHealth, Appearance, Export, Goals, Reminders } from "./ProfileExtr
 import { HealthShortcutCard, NativeHealthCard, StravaCard } from "./Sources";
 import { currentSubscription, disablePush, enablePush, isIos, isStandalone, pushSupported } from "../pwa";
 import { disableNativePush, enableNativePush, isNativeApp, nativePushOn } from "../native";
-import { Blocked, DeleteAccount, Reports } from "./Safety";
+import { Account, Blocked, DeleteAccount, Reports } from "./Safety";
 
 function Notifications({ notify }: { notify: (msg: string) => void }) {
   const [on, setOn] = useState<boolean | null>(null);
@@ -133,7 +133,7 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
       <Appearance />
 
       <div className="section">Datenquellen</div>
-      <div className="card">
+      {g.available && <div className="card">
         <div className="between">
           <div style={{ fontWeight: 600 }}>Garmin Connect</div>
           <div className="small" style={{ fontWeight: 600, color: g.connected ? (g.lastError ? "var(--orange)" : "var(--green)") : "var(--muted)" }}>
@@ -177,7 +177,7 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
           </label>
           <button className="btn" disabled={busy || !key.trim()}>{busy ? "Prüfe …" : g.connected ? "Schlüssel ersetzen" : "Garmin verbinden"}</button>
         </form>
-      </div>
+      </div>}
       <div className="card">
         <div className="between"><div style={{ fontWeight: 600 }}>Datei-Upload</div><div className="small muted">immer möglich</div></div>
         <div className="small muted" style={{ lineHeight: 1.45 }}>
@@ -192,7 +192,8 @@ export default function Profile({ me, notify, reloadMe }: TabProps) {
       <div className="section">Konto</div>
       {me.admin && <Reports notify={notify} />}
       <Blocked notify={notify} />
-      <DeleteAccount notify={notify} />
+      <Account me={me} notify={notify} />
+      <DeleteAccount via={me.via} notify={notify} />
     </>
   );
 }

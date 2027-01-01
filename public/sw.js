@@ -1,6 +1,6 @@
 // Service Worker von FitCrew: Offline-Modus und Push-Mitteilungen.
 // Neue Version ausrollen: VERSION erhöhen (alte Caches werden dann gelöscht).
-const VERSION = "v1";
+const VERSION = "v2";
 const SHELL = `fitcrew-shell-${VERSION}`;
 const DATA = `fitcrew-data-${VERSION}`;
 
@@ -24,6 +24,9 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/cdn-cgi/")) return;
+
+  // Login und öffentliche Seiten nie zwischenspeichern, sonst landen sie als Startseite im Offline-Speicher
+  if (url.pathname.startsWith("/api/auth/") || url.pathname === "/datenschutz" || url.pathname === "/support") return;
 
   // Seite: immer erst das Netz (damit neue Versionen und der Access-Login sofort greifen), offline die gespeicherte.
   if (req.mode === "navigate") {

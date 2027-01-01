@@ -8,6 +8,9 @@ import { requireUser } from "./auth";
 import { encrypt } from "./crypto";
 import type { AppEnv, Env, User } from "./env";
 import { GarminError, backfillUser, exchangeKey, syncAll, syncUser } from "./garmin";
+import { legalPage } from "./legal";
+import { appleEnabled, registerLogin } from "./login";
+import { isOffensive } from "../shared/wordfilter";
 import { apnsEnabled, isApnsToken } from "./apns";
 import { isPushEndpoint, notifyUser, pushEnabled, webPushEnabled, type PushMessage } from "./push";
 import { blockedIds, isAdmin, registerSafety, unfriendStatements } from "./safety";
@@ -24,6 +27,7 @@ const app = new Hono<AppEnv>().basePath("/api");
 export const REMINDER_CRON = "*/15 * * * *";
 // Der Kurzbefehl für Apple Health meldet sich mit seinem geheimen Link an, nicht über Cloudflare Access.
 const HOOK_PREFIX = "/api/hook/";
+registerLogin(app);
 app.use("*", (c, next) => (c.req.path.startsWith(HOOK_PREFIX) ? next() : requireUser(c, next)));
 
 app.onError((err, c) => {
@@ -58,6 +62,12 @@ function str(v: unknown, field: string, max = 200, required = true): string | nu
   const t = v.trim();
   if (required && !t) throw new HttpError(400, `${field} fehlt`);
   return t.slice(0, max);
+}
+/** Text, den andere sehen: wie str, aber ohne Beleidigungen. */
+function publicStr(v: unknown, field: string, max = 200, required = true): string | null {
+  const t = str(v, field, max, required);
+  if (t && isOffensive(t)) throw new HttpError(400, `${field}: Bitte formulier das freundlicher`);
+  return t;
 }
 function date(v: unknown, field = "Datum"): string {
   if (typeof v !== "string" || !DATE_RE.test(v)) throw new HttpError(400, `${field} ist ungültig`);
@@ -131,7 +141,10 @@ app.get("/me", (c) => {
     email: u.email,
     name: u.name,
     inviteCode: u.invite_code,
-    garmin: { connected: !!u.garmin_key_enc, lastSync: u.garmin_last_sync, lastError: u.garmin_last_error },
+    via: c.get("via"),
+    apple: { available: appleEnabled(c.env), linked: !!u.apple_sub },
+    // Garmins Personal API ist nicht für öffentliche Apps gedacht: neu verbinden nur mit Freigabe über Cloudflare Access
+    garmin: { available: !!u.garmin_key_enc || c.get("via") === "access", connected: !!u.garmin_key_enc, lastSync: u.garmin_last_sync, lastError: u.garmin_last_error },
     strava: { available: stravaEnabled(c.env), connected: !!u.strava_refresh_enc, lastSync: u.strava_last_sync, lastError: u.strava_last_error },
     healthHook: { active: !!u.health_hook_hash, last: u.health_hook_last },
     admin: isAdmin(c.env, u),
@@ -231,7 +244,7 @@ app.post("/hook/health/:token", async (c) => {
 
 app.patch("/me", async (c) => {
   const b = await body(c);
-  const name = str(b.name, "Name", 40)!;
+  const name = publicStr(b.name, "Name", 40)!;
   await c.env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(name, c.get("user").id).run();
   return c.json({ ok: true });
 });
@@ -240,6 +253,7 @@ app.put("/me/garmin", async (c) => {
   const b = await body(c);
   const key = str(b.apiKey, "Garmin-Schlüssel", 2000)!;
   const u = c.get("user");
+  if (!u.garmin_key_enc && c.get("via") !== "access") throw new HttpError(403, "Garmin lässt sich hier nicht verbinden");
   const { token, exp } = await exchangeKey(c.env, key); // prüft den Schlüssel sofort
   await c.env.DB.prepare("UPDATE users SET garmin_key_enc = ?, garmin_token_enc = ?, garmin_token_exp = ?, garmin_last_error = NULL WHERE id = ?")
     .bind(await encrypt(c.env.ENCRYPTION_KEY, key), await encrypt(c.env.ENCRYPTION_KEY, token), exp, u.id)
@@ -529,7 +543,7 @@ app.post("/activities", async (c) => {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
-      me, source, crypto.randomUUID(), type, str(b.title, "Titel", 120)!, str(b.device, "Gerät", 60, false),
+      me, source, crypto.randomUUID(), type, publicStr(b.title, "Titel", 120)!, str(b.device, "Gerät", 60, false),
       start.toISOString(),
       b.durationS == null ? null : Math.round(numIn(b.durationS, "Dauer", 0, 7 * 86400)),
       b.distanceM == null ? null : numIn(b.distanceM, "Distanz", 0, 2_000_000),
@@ -568,7 +582,7 @@ app.post("/activities/:id/reactions", async (c) => {
 app.post("/activities/:id/comments", async (c) => {
   const a = await visibleActivity(c, Number(c.req.param("id")));
   const b = await body(c);
-  const text = str(b.text, "Kommentar", 500)!;
+  const text = publicStr(b.text, "Kommentar", 500)!;
   const u = c.get("user");
   await c.env.DB.prepare("INSERT INTO comments (activity_id, user_id, text) VALUES (?, ?, ?)").bind(a.id, u.id, text).run();
   if (a.user_id !== u.id) {
@@ -769,7 +783,7 @@ app.post("/sessions", async (c) => {
     if (!ok) throw new HttpError(404, "Plan nicht gefunden");
   }
   const r = await c.env.DB.prepare("INSERT INTO sessions (user_id, plan_id, date, kind, title, detail, time, duration_min) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
-    .bind(me, planId, date(b.date), str(b.kind, "Art", 20), str(b.title, "Titel", 120), str(b.detail, "Details", 300, false),
+    .bind(me, planId, date(b.date), str(b.kind, "Art", 20), publicStr(b.title, "Titel", 120), str(b.detail, "Details", 300, false),
       sessionTime(b.time), b.durationMin == null || b.durationMin === "" ? null : Math.round(numIn(b.durationMin, "Dauer", 5, 600)))
     .first<{ id: number }>();
   return c.json({ id: r!.id });
@@ -780,7 +794,7 @@ app.patch("/sessions/:id", async (c) => {
   const sets: string[] = [];
   const vals: unknown[] = [];
   if ("done" in b) (sets.push("done = ?"), vals.push(b.done ? 1 : 0));
-  if ("title" in b) (sets.push("title = ?"), vals.push(str(b.title, "Titel", 120)));
+  if ("title" in b) (sets.push("title = ?"), vals.push(publicStr(b.title, "Titel", 120)));
   if ("detail" in b) (sets.push("detail = ?"), vals.push(str(b.detail, "Details", 300, false)));
   if ("date" in b) (sets.push("date = ?"), vals.push(date(b.date)));
   if ("kind" in b) (sets.push("kind = ?"), vals.push(str(b.kind, "Art", 20)));
@@ -1120,7 +1134,7 @@ app.post("/meetups", async (c) => {
   const invite = await inviteList(db, me, b.inviteIds);
   const kind = MEETUP_KINDS.includes(String(b.kind)) ? String(b.kind) : "other";
   const m = await db.prepare("INSERT INTO meetups (creator_id, date, time, end_time, kind, title, place, note, visibility, calendar_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'private', ?) RETURNING id")
-    .bind(me, d, start, end, kind, str(b.title, "Titel", 120), str(b.place, "Ort", 120, false), str(b.note, "Notiz", 300, false), calendarId)
+    .bind(me, d, start, end, kind, publicStr(b.title, "Titel", 120), publicStr(b.place, "Ort", 120, false), publicStr(b.note, "Notiz", 300, false), calendarId)
     .first<{ id: number }>();
   if (invite.length) await db.batch(invite.map((id) => db.prepare("INSERT INTO meetup_participants (meetup_id, user_id, status) VALUES (?, ?, 'invited')").bind(m!.id, id)));
   const when = new Date(d + "T12:00:00").toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "numeric" }) + (start ? `, ${start} Uhr` : "");
@@ -1140,9 +1154,9 @@ app.patch("/meetups/:id", async (c) => {
     db.prepare("UPDATE meetups SET date = ?, time = ?, end_time = ?, kind = ?, title = ?, place = ?, note = ?, calendar_id = ? WHERE id = ?").bind(
       "date" in b ? date(b.date) : m.date, start, end,
       "kind" in b ? (MEETUP_KINDS.includes(String(b.kind)) ? String(b.kind) : "other") : m.kind,
-      "title" in b ? str(b.title, "Titel", 120) : m.title,
-      "place" in b ? str(b.place, "Ort", 120, false) : m.place,
-      "note" in b ? str(b.note, "Notiz", 300, false) : m.note,
+      "title" in b ? publicStr(b.title, "Titel", 120) : m.title,
+      "place" in b ? publicStr(b.place, "Ort", 120, false) : m.place,
+      "note" in b ? publicStr(b.note, "Notiz", 300, false) : m.note,
       calendarId, m.id,
     ),
   ];
@@ -1252,7 +1266,7 @@ app.post("/calendars", async (c) => {
   const b = await body(c);
   const me = c.get("user").id;
   const db = c.env.DB;
-  const name = str(b.name, "Name", 60)!;
+  const name = publicStr(b.name, "Name", 60)!;
   const invite = await calendarInvitees(db, me, b);
   const cal = await db.prepare("INSERT INTO calendars (owner_id, name) VALUES (?, ?) RETURNING id, owner_id, name").bind(me, name).first<CalRow>();
   await db.prepare("INSERT INTO calendar_members (calendar_id, user_id, status) VALUES (?, ?, 'member')").bind(cal!.id, me).run();
@@ -1263,7 +1277,7 @@ app.post("/calendars", async (c) => {
 app.patch("/calendars/:id", async (c) => {
   const b = await body(c);
   const cal = await ownCalendar(c.env.DB, c.get("user").id, Number(c.req.param("id")));
-  await c.env.DB.prepare("UPDATE calendars SET name = ? WHERE id = ?").bind(str(b.name, "Name", 60), cal.id).run();
+  await c.env.DB.prepare("UPDATE calendars SET name = ? WHERE id = ?").bind(publicStr(b.name, "Name", 60), cal.id).run();
   return c.json({ ok: true });
 });
 
@@ -1459,11 +1473,11 @@ app.get("/challenges", async (c) => {
 });
 
 // Tagesplaner, Rekorde, Challenges mit Freunden, Körperwerte, Jahresrückblick, Plan-Generator, Export, ...
-const features = registerFeatures(app, { HttpError, body, str, date, numIn, friendIds, visibleOwners, usersById, push, today });
+const features = registerFeatures(app, { HttpError, body, str, date, numIn, friendIds, visibleOwners, usersById, push, today, publicStr });
 registerSafety(app, { HttpError, body, str, push, visibleOwners });
 
 export default {
-  fetch: app.fetch,
+  fetch: (req, env, ctx) => legalPage(req, env) ?? app.fetch(req, env, ctx),
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     // Alle 15 Minuten: Trainings-Erinnerungen. Stündlich: Garmin-Sync, danach Rekorde und Challenges.
     if (event.cron === REMINDER_CRON) {

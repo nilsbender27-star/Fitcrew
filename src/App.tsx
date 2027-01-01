@@ -8,10 +8,11 @@ import Calendar from "./tabs/Calendar";
 import Health from "./tabs/Health";
 import Friends from "./tabs/Friends";
 import Profile from "./tabs/Profile";
+import Login, { takeLoginResult } from "./tabs/Login";
 import { isIos, isStandalone } from "./pwa";
 import { isNativeApp, startNative } from "./native";
 
-export type Me = { id: number; email: string; name: string; inviteCode: string; garmin: { connected: boolean; lastSync: string | null; lastError: string | null };
+export type Me = { id: number; email: string; name: string; inviteCode: string; via: "access" | "session"; apple: { available: boolean; linked: boolean }; garmin: { available: boolean; connected: boolean; lastSync: string | null; lastError: string | null };
   strava: { available: boolean; connected: boolean; lastSync: string | null; lastError: string | null };
   healthHook: { active: boolean; last: string | null };
   admin?: boolean;
@@ -47,7 +48,7 @@ const navFor = (t: Tab) => NAV.find((n) => n.id === t || n.group?.includes(t));
 export default function App() {
   const initial = (location.hash.slice(1) as Tab) || "home";
   const [tab, setTab] = useState<Tab>(TABS.some((t) => t[0] === initial) ? initial : "home");
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(takeLoginResult);
   const me = useLoad<Me>("/me");
   const [offline, setOffline] = useState(!navigator.onLine);
   const [installHint, setInstallHint] = useState(() => isIos() && !isNativeApp() && !isStandalone() && !localStorage.getItem("fitcrew-install-hint"));
@@ -91,6 +92,7 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  if (me.error && me.status === 401) return <Login message={toast} />;
   if (me.error) return <div className="empty" style={{ paddingTop: 80 }}><span className="err">{me.error}</span></div>;
   if (!me.data) return <div className="empty" style={{ paddingTop: 80 }}>Lädt …</div>;
   const props = { me: me.data, notify: setToast, reloadMe: me.reload, go: setTab };

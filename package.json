@@ -13,6 +13,8 @@
     "push:keys": "node scripts/push-keys.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^6.0.3",
+    "@fontsource-variable/space-grotesk": "^6.0.2",
     "@garmin/fitsdk": "^21.223.0",
     "hono": "^5.0.3",
     "jose": "^6.3.1",

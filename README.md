@@ -38,7 +38,8 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 | Neue Features | `worker/features.ts`, `shared/features.ts`, `shared/library.ts` |
 | iPhone-App | Capacitor-Hülle mit Health und Push (`ios-app/`, `worker/apns.ts`) |
 | Melden, Blockieren, Konto löschen | `worker/safety.ts` |
-| Login | Cloudflare Access vor der ganzen App (`worker/auth.ts`) |
+| Login | Cloudflare Access vor der ganzen App (`worker/auth.ts`). Für den App Store vorbereitet: „Mit Apple anmelden“ (`worker/login.ts`) |
+| Datenschutz und Support | `/datenschutz`, `/support` (`worker/legal.ts`) |
 | Rechenlogik | Erholung, Coach, Serien, Abzeichen, Duelle (`shared/logic.ts`) |
 
 Dateien (.fit, .gpx) werden im Browser gelesen. Der Worker muss also nichts parsen und bleibt im Free-Plan unter der Grenze von 10 ms CPU pro Aufruf.
