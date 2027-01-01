@@ -1,46 +1,87 @@
-# FitCrew als iPhone-App, kostenlos
+# FitCrew als iPhone-App über TestFlight
 
-FitCrew gibt es als echte iPhone-App mit eigenem Icon, ohne App Store und ohne bezahltes Apple-Konto. Jeder spielt sie mit seiner eigenen, normalen Apple-ID auf. Der Haken: Apple lässt solche Apps nur **7 Tage** laufen, danach muss man sie verlängern. Das geht mit einem Tipp, die Daten bleiben dabei erhalten, weil alles auf dem Server liegt.
+Die iPhone-App ist eine Hülle um die Live-Version von FitCrew, ergänzt um Apple Health und Apple-Mitteilungen. Alles, was live geht, ist sofort auch in der App. Einen neuen Build braucht es nur, wenn sich etwas in `ios-app/` ändert, und spätestens alle 90 Tage, weil TestFlight-Builds dann ablaufen.
 
-Die App lädt die Live-Version von FitCrew. Neue Funktionen kommen also von selbst, neu aufspielen muss man nur für die 7-Tage-Verlängerung.
+Kosten: 99 US-Dollar im Jahr für das Apple Developer Program. Ein eigener Mac ist nicht nötig, GitHub baut die App.
 
-## Was du brauchst
+**Sicherheit:** Die Schlüssel (`.p8`-Dateien) gehören nur in die Secrets bei GitHub und Cloudflare. Nie in den Chat schreiben und nie ins Repo legen, das Repo ist öffentlich.
 
-- iPhone mit iOS 16 oder neuer
-- deine Apple-ID (kostenlos reicht; wer mag, nimmt eine Zweit-Apple-ID)
-- **einmal** einen Windows-PC oder Mac, für AltStore auch danach (siehe unten)
-- die Datei `FitCrew.ipa`: direkt auf dem iPhone in Safari unter [Releases → iphone-app](https://github.com/nilsbender27-star/fitcrew/releases/tag/iphone-app) herunterladen (für Sideloadly auf dem Computer). Nils kann sie auch per AirDrop schicken.
+## Einmal einrichten
 
-## Weg 1: AltStore (empfohlen)
+Schritt 4 geht am Computer deutlich leichter als am iPhone, der Rest klappt auch in Safari.
 
-1. Auf dem Computer **AltServer** von [altstore.io](https://altstore.io) installieren (AltStore Classic). Unter Windows vorher iTunes und iCloud **direkt von apple.com** installieren, nicht aus dem Microsoft Store.
-2. iPhone per Kabel anschließen, dem Computer vertrauen.
-3. AltServer starten (Mac: Menüleiste, Windows: Infobereich unten rechts) → „Install AltStore“ → dein iPhone → mit deiner Apple-ID anmelden.
-4. Auf dem iPhone: **Einstellungen → Datenschutz & Sicherheit → Entwicklermodus** einschalten, neu starten, bestätigen.
-5. `FitCrew.ipa` auf dem iPhone öffnen (z. B. in der Dateien-App) → Teilen → **AltStore**. Oder in AltStore unter „My Apps“ auf **+** tippen und die Datei wählen.
-6. FitCrew öffnen und mit deiner E-Mail anmelden. Du bekommst einen Code per Mail. Der Login hält danach ein Jahr.
+### 1. Beim Apple Developer Program anmelden
 
-**Alle 7 Tage verlängern:** AltStore verlängert von selbst, wenn das iPhone im selben WLAN ist wie der Computer und AltServer dort läuft. Von Hand: AltStore → „My Apps“ → **Refresh All**. Läuft eine App ab, startet sie nicht mehr; einfach verlängern, dann geht sie wieder.
+Auf [developer.apple.com/programs/enroll](https://developer.apple.com/programs/enroll/) als Einzelperson. Apple prüft die Anmeldung, das kann ein paar Tage dauern.
 
-## Weg 2: SideStore (verlängern ganz ohne Computer)
+### 2. App-ID anlegen
 
-SideStore ist ein kostenloser Ableger von AltStore. Den Computer braucht man nur einmal zum Einrichten, danach verlängert das iPhone die Apps selbst, auch unterwegs. Die Einrichtung ist etwas fummeliger. Die aktuelle Schritt-für-Schritt-Anleitung steht auf [sidestore.io](https://sidestore.io). Danach `FitCrew.ipa` wie bei AltStore über **+** hinzufügen. Das ist der beste Weg für Alma und Elias, wenn sie keinen Computer dauerhaft laufen lassen wollen.
+[Certificates, Identifiers & Profiles → Identifiers](https://developer.apple.com/account/resources/identifiers/list) → **+** → *App IDs* → *App*:
 
-## Weg 3: Sideloadly (ohne Extra-App auf dem iPhone)
+- Description: `FitCrew`
+- Bundle ID (Explicit): `de.nilsbender.fitcrew`
+- Haken bei **HealthKit** und **Push Notifications**
 
-1. [Sideloadly](https://sideloadly.io) auf Windows oder Mac installieren (unter Windows ebenfalls iTunes und iCloud von apple.com).
-2. iPhone per Kabel anschließen, `FitCrew.ipa` in Sideloadly ziehen, Apple-ID eintragen, **Start**.
-3. Auf dem iPhone: **Einstellungen → Allgemein → VPN & Geräteverwaltung** → deine Apple-ID → **Vertrauen**. Entwicklermodus wie oben einschalten.
+### 3. App in App Store Connect anlegen
 
-Verlängern heißt hier: alle 7 Tage wieder anstecken und erneut auf Start.
+[App Store Connect → Apps](https://appstoreconnect.apple.com/apps) → **+** → *Neue App*: iOS, Sprache Deutsch, Bundle-ID von oben, SKU `fitcrew`. Der Name muss im ganzen App Store einmalig sein, auch wenn die App dort nie erscheint. Ist „FitCrew“ vergeben, einen Zusatz nehmen. Auf dem iPhone heißt sie trotzdem FitCrew.
 
-## Gut zu wissen
+### 4. Schlüssel für GitHub
 
-- **Grenzen der kostenlosen Apple-ID:** höchstens 3 selbst aufgespielte Apps gleichzeitig (AltStore oder SideStore zählt mit) und 7 Tage Laufzeit.
-- **Mitteilungen:** Push geht in der iPhone-App nicht, dafür bräuchte es das bezahlte Apple-Konto. Wer Mitteilungen will, legt zusätzlich die Web-Version in Safari auf den Home-Bildschirm (Teilen → Zum Home-Bildschirm) und schaltet sie dort unter Profil ein.
-- **Termine in den Kalender:** Im Kalender-Tab öffnet „In den Kalender“ das Teilen-Menü, dort „Kalender“ wählen.
-- **Neue Version der App selbst** (nur nötig, wenn sich an der iPhone-Hülle etwas ändert): neue `FitCrew.ipa` holen und genauso hinzufügen, sie ersetzt die alte.
+1. [App Store Connect → Benutzer und Zugriff → Integrationen](https://appstoreconnect.apple.com/access/integrations/api) → *Team-Schlüssel* → neuer Schlüssel mit der Rolle **Admin**. Admin ist nötig, weil Xcode damit das Zertifikat anlegt. Die `.p8`-Datei lässt sich nur einmal laden.
+2. Im Repo unter [Settings → Secrets and variables → Actions](https://github.com/nilsbender27-star/fitcrew/settings/secrets/actions) vier Secrets anlegen:
 
-## Für Nils: wie die .ipa entsteht
+   | Secret | Wert |
+   | --- | --- |
+   | `APPLE_TEAM_ID` | 10 Zeichen, steht auf [developer.apple.com/account](https://developer.apple.com/account) unter *Membership details* |
+   | `ASC_KEY_ID` | *Schlüssel-ID* aus der Liste |
+   | `ASC_ISSUER_ID` | *Issuer ID*, steht über der Liste |
+   | `ASC_KEY_P8` | ganzer Inhalt der `.p8`-Datei, mit den Zeilen `BEGIN` und `END` (mit einem Texteditor öffnen) |
 
-Ein Mac ist nicht nötig. GitHub baut die App auf einem eigenen Mac-Rechner (Workflow `.github/workflows/ios-ipa.yml`), sobald sich etwas in `ios-app/` ändert, oder von Hand unter **Actions → iPhone-App (.ipa) → Run workflow**. Die fertige Datei landet im Release `iphone-app`. Das kostet nichts: GitHub Free enthält Freiminuten für Actions, ein Lauf braucht nur wenige davon, und ohne hinterlegtes Zahlungsmittel kann GitHub nichts abbuchen.
+### 5. Bauen und hochladen
+
+[Actions → iPhone-App](https://github.com/nilsbender27-star/fitcrew/actions/workflows/ios.yml) → **Run workflow**, Haken bei „Zu TestFlight hochladen“. Danach verarbeitet Apple den Build noch, dann steht er in App Store Connect unter *TestFlight*.
+
+### 6. Dich und deine Freunde einladen
+
+Als **interne Tester**, dann prüft Apple nichts vorab:
+
+1. [Benutzer und Zugriff](https://appstoreconnect.apple.com/access/users) → **+**: jede Person mit der E-Mail ihrer Apple-ID einladen. Rolle *Marketing* reicht, Zugriff nur auf diese App. Sie bekommt eine Mail und nimmt an.
+2. In der App unter *TestFlight → Interne Tests* eine Gruppe anlegen und alle hinzufügen.
+3. Jede Person lädt die App **TestFlight** aus dem App Store und installiert FitCrew darüber.
+
+Zum Anmelden in FitCrew muss die E-Mail wie bisher in Cloudflare Access freigegeben sein.
+
+Ein öffentlicher Einladungslink geht auch, zählt aber als externer Test: Apple prüft die App dann vorher und braucht dafür einen Testzugang, den es mit Cloudflare Access noch nicht gibt.
+
+### 7. Mitteilungen einschalten (optional)
+
+1. [Keys](https://developer.apple.com/account/resources/authkeys/list) → **+** → *Apple Push Notifications service (APNs)*, Umgebung *Production* (oder beide). Das ist ein anderer Schlüssel als in Schritt 4.
+2. Im Cloudflare-Dashboard beim Worker `fitcrew` unter *Settings → Variables and Secrets* als **Secret** anlegen: `APNS_KEY` (Inhalt der `.p8`), `APNS_KEY_ID` und `APPLE_TEAM_ID`.
+3. In der App: Profil → Mitteilungen.
+
+## Meldungen prüfen
+
+Mit dem Cloudflare-Secret `ADMIN_EMAIL` (deine Login-E-Mail) siehst du gemeldete Inhalte unter Profil → Konto und kannst sie löschen.
+
+## Was für den öffentlichen App Store noch fehlt
+
+Drin sind Apple Health, Apple-Push, Konto löschen, Melden und Blockieren. Offen sind:
+
+- ein Login, der für alle geht (bisher lässt Cloudflare Access nur freigegebene E-Mails rein, im Gratis-Plan höchstens 50), und damit auch der Testzugang für Apples Prüfer
+- Datenschutzerklärung und Support-Kontakt auf einer öffentlich erreichbaren Seite
+- ein Filter für anstößige Texte, sobald Fremde mitmachen
+- Garmin: Die Personal API ist für die eigenen Daten gedacht, nicht für eine öffentliche App. Strava muss die App für weitere Nutzer freigeben.
+- Screenshots, Beschreibung und Angaben zum Datenschutz in App Store Connect
+
+## Technik
+
+| Datei | Wofür |
+| --- | --- |
+| `capacitor.config.json` | App-ID und Adresse der Web-App |
+| `ios/App/App/FitCrewNativePlugin.swift` | Brücke zur Web-App (Health, Push), Gegenstück ist `src/native.ts` |
+| `ios/App/App/HealthReader.swift` | liest Apple Health |
+| `www/index.html` | Seite, wenn kein Internet da ist |
+| `.github/workflows/ios.yml` | baut und lädt hoch |
+
+Ohne bezahltes Konto geht es mit Einschränkungen über AltStore: [ALTSTORE.md](ALTSTORE.md).

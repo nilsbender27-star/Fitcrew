@@ -36,6 +36,8 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 | Apple Health per Kurzbefehl | `POST /api/hook/health/<geheimer Link>` (`worker/healthHook.ts`) |
 | Erinnerungen | Cron Trigger alle 15 Minuten (`worker/features.ts`) |
 | Neue Features | `worker/features.ts`, `shared/features.ts`, `shared/library.ts` |
+| iPhone-App | Capacitor-Hülle mit Health und Push (`ios-app/`, `worker/apns.ts`) |
+| Melden, Blockieren, Konto löschen | `worker/safety.ts` |
 | Login | Cloudflare Access vor der ganzen App (`worker/auth.ts`) |
 | Rechenlogik | Erholung, Coach, Serien, Abzeichen, Duelle (`shared/logic.ts`) |
 
@@ -67,7 +69,7 @@ Beim Trennen widerruft FitCrew den Zugriff bei Strava und löscht die Strava-Akt
 
 ## Apple Health
 
-Eine Web-App darf HealthKit nicht lesen, das geht nur mit einer nativen iPhone-App. Es gibt zwei Wege ohne App Store:
+Die iPhone-App liest Health direkt: Profil → „Apple Health“ → verbinden, danach gleicht sie bei jedem Öffnen ab (`src/native.ts`, `ios-app/ios/App/App/HealthReader.swift`). Eine Web-App darf das nicht, für sie gibt es zwei Wege:
 
 - **Kurzbefehl (automatisch, täglich):** Unter Profil → „Apple Health automatisch“ einen geheimen Link erzeugen. Ein iOS-Kurzbefehl liest Schritte, Ruhepuls, Gewicht, Körperfett und auf Wunsch Schlaf aus Health und schickt sie per „Inhalte von URL abrufen“ als JSON an diesen Link (`worker/healthHook.ts`). Die Anleitung steht in der App. Grenzen: Trainings der Apple Watch kommen so nicht mit (dafür Strava oder den Export), und bei gesperrtem iPhone gibt iOS keine Health-Daten heraus, eine Automation zur festen Uhrzeit kann dann leer ausgehen.
 - **Export-Datei (einmalig oder ab und zu):** alle Daten inklusive Trainings, siehe Profil → „Apple Health: Export einlesen“.
@@ -113,7 +115,9 @@ Du brauchst einen kostenlosen Cloudflare-Account.
 
 ## Als App auf dem iPhone
 
-FitCrew ist eine Web-App, die sich auf dem iPhone wie eine eigene App verhält. Dafür braucht es kein Apple-Developer-Konto und keinen App Store.
+Es gibt zwei Wege: die Web-App auf dem Home-Bildschirm (kostenlos, hier beschrieben) und die echte iPhone-App über TestFlight mit Apple Health und Apple-Push ([ios-app/ANLEITUNG.md](ios-app/ANLEITUNG.md), braucht das Apple Developer Program).
+
+Für den Home-Bildschirm braucht es kein Apple-Developer-Konto und keinen App Store.
 
 1. Die Adresse in **Safari** öffnen und mit dem Einmal-Code anmelden.
 2. Unten auf **Teilen** tippen, dann **Zum Home-Bildschirm**.
