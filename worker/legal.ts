@@ -13,12 +13,13 @@ const page = (title: string, body: string) => `<!doctype html>
 const contact = (env: Env) => (env.LEGAL_CONTACT ? esc(env.LEGAL_CONTACT.replace(/\\n/g, "\n")).replace(/\n/g, "<br>") : "Der Kontakt wird hier vor der Veröffentlichung eingetragen.");
 
 const privacy = (env: Env) => page("Datenschutz", `
-<p>Stand: 1. Januar 2027. FitCrew ist eine Trainings-App für dich und deine Freunde. Es gibt keine Werbung, kein Tracking und keinen Verkauf von Daten.</p>
+<p>Stand: 2. Januar 2027. FitCrew ist eine Trainings-App für dich und deine Freunde. Es gibt keine Werbung, kein Tracking und keinen Verkauf von Daten.</p>
 <h2>Verantwortlich</h2><p>${contact(env)}</p>
 <h2>Welche Daten wir speichern</h2><ul>
 <li><b>Konto:</b> E-Mail-Adresse, Name, Einladungscode. Bei „Mit Apple anmelden“ dazu Apples Kennung für dich. Du kannst deine E-Mail dabei verbergen.</li>
 <li><b>Training:</b> Aktivitäten mit Zeit, Dauer, Distanz, Puls und, wenn vorhanden, der Strecke. Pläne, Kraft-Log, Ziele, Notizen und Fotos zu Einheiten.</li>
 <li><b>Gesundheit:</b> Schritte, Ruhepuls, Schlaf, HRV, Stress, Body Battery, Atmung, Gewicht, Körperfett, Körpermaße, Check-ins und Verletzungen, soweit du sie einträgst oder eine Quelle verbindest.</li>
+<li><b>Ernährung:</b> was du isst, dazu Geschlecht, Geburtsdatum, Größe, Alltag und Ziel für den Bedarfsrechner, nur wenn du ihn nutzt. Das sehen deine Freunde nicht.</li>
 <li><b>Gemeinsames:</b> Freundschaften, Freigaben, Kommentare, Reaktionen, Termine, Kalender, Challenges, Blockierungen und Meldungen.</li>
 <li><b>Technik:</b> eine Kennung deines Geräts für Mitteilungen, wenn du sie einschaltest, und ein Cookie für die Anmeldung. Ein Zwischenspeicher auf deinem Gerät hält die App offline lesbar.</li></ul>
 <h2>Woher die Daten kommen</h2><p>Von dir und aus Quellen, die du selbst verbindest: Apple Health, Garmin, Strava oder hochgeladene Dateien. Aus Apple Health lesen wir nur, was du auf dem iPhone freigibst, und schreiben nichts zurück. Daten aus Apple Health nutzen wir ausschließlich für die Funktionen der App, nie für Werbung.</p>

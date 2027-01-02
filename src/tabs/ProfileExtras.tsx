@@ -110,7 +110,7 @@ export function Export({ notify }: { notify: Notify }) {
       if ((e as Error).name !== "AbortError") notify((e as Error).message);
     }
   };
-  const files = [["aktivitaeten", "Aktivitäten"], ["kraft", "Kraft-Log"], ["plan", "Plan-Einheiten"], ["gesundheit", "Garmin-Tageswerte"], ["koerper", "Körperwerte"], ["checkin", "Check-ins"], ["rekorde", "Rekorde"]];
+  const files = [["aktivitaeten", "Aktivitäten"], ["kraft", "Kraft-Log"], ["plan", "Plan-Einheiten"], ["gesundheit", "Garmin-Tageswerte"], ["koerper", "Körperwerte"], ["ernaehrung", "Ernährung"], ["checkin", "Check-ins"], ["rekorde", "Rekorde"]];
   return (
     <div className="card">
       <div style={{ fontWeight: 600 }}>Daten exportieren</div>

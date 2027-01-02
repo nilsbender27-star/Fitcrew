@@ -798,6 +798,7 @@ export function registerFeatures(app: Hono<AppEnv, {}, "/api">, h: Helpers) {
     plan: { sql: "SELECT date, time, kind, title, detail, done, duration_min FROM sessions WHERE user_id = ? ORDER BY date, id", cols: ["date", "time", "kind", "title", "detail", "done", "duration_min"] },
     gesundheit: { sql: "SELECT * FROM daily_metrics WHERE user_id = ? ORDER BY date", cols: ["date", "steps", "resting_hr", "stress_avg", "body_battery_high", "body_battery_low", "hrv_avg", "sleep_s", "sleep_score", "deep_s", "light_s", "rem_s", "awake_s", "respiration"] },
     koerper: { sql: "SELECT date, weight_kg, body_fat_pct, waist_cm, chest_cm, hip_cm, arm_cm, thigh_cm, note FROM body_metrics WHERE user_id = ? ORDER BY date", cols: ["date", "weight_kg", "body_fat_pct", "waist_cm", "chest_cm", "hip_cm", "arm_cm", "thigh_cm", "note"] },
+    ernaehrung: { sql: "SELECT date, meal, name, grams, kcal, protein, carbs, fat FROM food_entries WHERE user_id = ? ORDER BY date, id", cols: ["date", "meal", "name", "grams", "kcal", "protein", "carbs", "fat"] },
     checkin: { sql: "SELECT date, energy, sleep_feel, soreness, mood, stress, sick, sore_areas, note FROM daily_checkins WHERE user_id = ? ORDER BY date", cols: ["date", "energy", "sleep_feel", "soreness", "mood", "stress", "sick", "sore_areas", "note"] },
     rekorde: { sql: "SELECT date, label, value, previous FROM personal_records WHERE user_id = ? ORDER BY date", cols: ["date", "label", "value", "previous"] },
   };

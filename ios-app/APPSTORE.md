@@ -35,7 +35,7 @@ Zurück geht es jederzeit, indem du die Access-App wieder anlegst.
 
 - **Datenschutz-URL:** `https://fitcrew.nilsbender27.workers.dev/datenschutz`, **Support-URL:** `https://fitcrew.nilsbender27.workers.dev/support`
 - **Kategorie:** Gesundheit und Fitness
-- **App-Datenschutz** (alles „mit der Identität verknüpft“, Zweck „App-Funktionalität“, kein Tracking): Gesundheit, Fitness, Name, E-Mail, Nutzer-ID, Geräte-ID, Fotos, sonstige Nutzerinhalte. Streckenverläufe aus Trainings zusätzlich als genauer Standort.
+- **App-Datenschutz** (alles „mit der Identität verknüpft“, Zweck „App-Funktionalität“, kein Tracking): Gesundheit (auch Ernährung), Fitness, Name, E-Mail, Nutzer-ID, Geräte-ID, Fotos, sonstige Nutzerinhalte. Streckenverläufe aus Trainings zusätzlich als genauer Standort.
 - **Text für die Prüfer** (App Review Information → Notes):
 
   > FitCrew is a training app for small groups of friends. To sign in, tap "App Review" below the Sign in with Apple button and enter the password from the sign-in information. The account contains sample data and a demo friend.
