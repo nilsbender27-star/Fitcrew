@@ -228,6 +228,21 @@ function AddFood({ meal: initial, date, recent, notify, onClose, onSaved }: { me
   const [per100, setPer100] = useState(true);
   const [o, setO] = useState({ name: "", kcal: "", protein: "", carbs: "", fat: "", grams: "100" });
   const [busy, setBusy] = useState(false);
+  // Markenprodukte kommen nur auf Knopfdruck, Open Food Facts erlaubt keine Suche bei jedem Buchstaben
+  const [brand, setBrand] = useState<{ q: string; items: Food[] | null; error?: string } | null>(null);
+  const searchBrands = async () => {
+    const term = q.trim();
+    if (term.length < 2 || (brand?.q === term && !brand.error)) return;
+    setBrand({ q: term, items: null });
+    let next: { q: string; items: Food[]; error?: string };
+    try {
+      next = { q: term, items: (await api<{ products: Food[] }>(`/nutrition/products?q=${encodeURIComponent(term)}`)).products };
+    } catch (err) {
+      next = { q: term, items: [], error: (err as Error).message };
+    }
+    // Nur übernehmen, wenn inzwischen keine neuere Suche läuft
+    setBrand((b) => (b?.q === term ? next : b));
+  };
 
   const add = async (p: Portion) => {
     setBusy(true);
@@ -244,6 +259,18 @@ function AddFood({ meal: initial, date, recent, notify, onClose, onSaved }: { me
   const pick = (f: Food) => (setFood(f), setGrams(de(f.portion)));
   const known = new Set(recent.map((r) => r.name));
   const hits: (Portion | Food)[] = q.trim() ? searchFoods<Portion | Food>([...recent, ...FOODS.filter((f) => !known.has(f.name))], q) : recent.slice(0, 12);
+
+  const row = (h: Portion | Food) => {
+    const f = "portion" in h ? h : asFood(h);
+    const kcal = "portion" in h ? portionOf(h, h.portion).kcal : h.kcal;
+    return (
+      <button key={h.name} className="card" disabled={busy} style={{ border: 0, color: "inherit", cursor: "pointer", flexDirection: "row", justifyContent: "space-between", padding: "12px 14px", textAlign: "left", fontSize: 14 }}
+        onClick={() => (f ? pick(f) : add(h as Portion))}>
+        <span>{h.name}{f && <span className="small muted"> · {f.unit ? `${f.unit}, ` : ""}{n0(f.portion)} g</span>}</span>
+        <span className="muted" style={{ flex: "none" }}>{n0(kcal)} kcal</span>
+      </button>
+    );
+  };
 
   const g = num(grams);
   const preview = food && g > 0 ? portionOf(food, g) : null;
@@ -301,20 +328,25 @@ function AddFood({ meal: initial, date, recent, notify, onClose, onSaved }: { me
         </form>
       ) : (
         <>
-          <input className="input" type="search" placeholder="Lebensmittel suchen, z. B. Haferflocken" aria-label="Lebensmittel suchen" value={q} onChange={(e) => setQ(e.target.value)} />
+          <form onSubmit={(e) => (e.preventDefault(), searchBrands())}>
+            <input className="input" type="search" enterKeyHint="search" maxLength={60} placeholder="Lebensmittel, Marke oder Strichcode-Nummer" aria-label="Lebensmittel suchen" value={q} onChange={(e) => setQ(e.target.value)} />
+          </form>
           {hits.length > 0 && <div className="small muted">{q.trim() ? "Treffer" : "Zuletzt gegessen"}</div>}
-          {hits.map((h) => {
-            const f = "portion" in h ? h : asFood(h);
-            const kcal = "portion" in h ? portionOf(h, h.portion).kcal : h.kcal;
-            return (
-              <button key={h.name} className="card" disabled={busy} style={{ border: 0, color: "inherit", cursor: "pointer", flexDirection: "row", justifyContent: "space-between", padding: "12px 14px", textAlign: "left", fontSize: 14 }}
-                onClick={() => (f ? pick(f) : add(h as Portion))}>
-                <span>{h.name}{f && <span className="small muted"> · {f.unit ? `${f.unit}, ` : ""}{n0(f.portion)} g</span>}</span>
-                <span className="muted" style={{ flex: "none" }}>{n0(kcal)} kcal</span>
-              </button>
-            );
-          })}
-          {q.trim() && !hits.length && <div className="small muted">Nicht in der Liste. Trag es mit den Werten von der Packung selbst ein, FitCrew merkt es sich.</div>}
+          {hits.map(row)}
+          {q.trim().length > 1 && brand?.q !== q.trim() && <button className="btn" onClick={searchBrands}>In Markenprodukten suchen</button>}
+          {brand && brand.q === q.trim() && (
+            <>
+              <div className="small muted" role="status">
+                {brand.items == null ? "Suche Markenprodukte …" : brand.error ? <span className="err">{brand.error}</span>
+                  : brand.items.length ? "Markenprodukte" : "Kein Markenprodukt gefunden. Trag es mit den Werten von der Packung selbst ein, FitCrew merkt es sich."}
+              </div>
+              {brand.error && <button className="btn ghost" onClick={searchBrands}>Nochmal suchen</button>}
+              {brand.items?.map(row)}
+              {!!brand.items?.length && (
+                <div className="small muted">Markendaten: <a href="https://world.openfoodfacts.org" target="_blank" rel="noreferrer" style={{ color: "inherit" }}>Open Food Facts</a> (Lizenz ODbL). Die Angaben tragen Freiwillige ein, vergleich sie im Zweifel mit der Packung.</div>
+              )}
+            </>
+          )}
           <button className="btn ghost" onClick={() => (setOwn(true), setO({ ...o, name: q.trim() }))}>Selbst eintragen</button>
           <div className="small muted">Die Werte in der Liste sind gerundete Richtwerte. Genauer ist immer die Packung.</div>
         </>

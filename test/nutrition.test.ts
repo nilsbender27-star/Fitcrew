@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FOODS, ageOn, basalRate, dailyNeed, portionOf, searchFoods, trainingKcal } from "../shared/nutrition";
+import { FOODS, ageOn, basalRate, cleanQuery, dailyNeed, isBarcode, offFood, offFoods, portionOf, searchFoods, trainingKcal } from "../shared/nutrition";
 
 const nils = { sex: "m", age: 30, heightCm: 180, weightKg: 80, activity: "sit", goal: "keep", trainingPerDay: 300 } as const;
 
@@ -51,5 +51,28 @@ describe("Kalorienrechner", () => {
     expect(searchFoods(FOODS, "muesli")[0].name).toBe("Müsli ohne Zucker");
     expect(searchFoods(FOODS, "nudeln")[0].name).toBe("Nudeln, gekocht");
     expect(searchFoods(FOODS, "xyz")).toEqual([]);
+  });
+});
+
+describe("Markenprodukte", () => {
+  const skyr = { product_name: { main: "Skyr", de: "Skyr Natur" }, brands: ["Milbona", "Lidl"], serving_quantity: "150", nutriments: { "energy-kcal_100g": 62, proteins_100g: 11, carbohydrates_100g: 3.96, fat_100g: 0.2 } };
+  it("liest beide Formate von Open Food Facts", () => {
+    const want = { name: "Skyr Natur (Milbona)", kcal: 62, protein: 11, carbs: 4, fat: 0.2, portion: 150 };
+    expect(offFood(skyr)).toEqual(want);
+    expect(offFood({ ...skyr, product_name: "Skyr", product_name_de: "Skyr Natur", brands: "Milbona,Lidl", serving_quantity: 150 })).toEqual(want);
+  });
+  it("macht aus Marken-Kennungen lesbare Namen", () => {
+    expect(offFood({ ...skyr, brands: ["xx:dr-oetker"] })!.name).toBe("Skyr Natur (Dr Oetker)");
+    expect(offFood({ ...skyr, product_name_de: "Haribo Goldbären", brands: ["xx:haribo"] })!.name).toBe("Haribo Goldbären");
+  });
+  it("rechnet kJ um und lässt Unbrauchbares weg", () => {
+    expect(offFood({ product_name: "Riegel", nutriments: { "energy-kj_100g": 1674 } })).toMatchObject({ kcal: 400, portion: 100, name: "Riegel" });
+    expect(offFoods([skyr, skyr, null, { product_name: "ohne Werte" }, { ...skyr, product_name: "", product_name_de: "" }, { product_name: "falsch", nutriments: { "energy-kcal_100g": 9999 } }])).toHaveLength(1);
+    expect(offFoods(undefined)).toEqual([]);
+  });
+  it("erkennt Strichcodes und entschärft die Eingabe", () => {
+    expect(isBarcode("4056489 123456")).toBe(true);
+    expect(isBarcode("skyr 123")).toBe(false);
+    expect(cleanQuery('Müsli" OR code:* (Dr. Oetker)')).toBe("müsli or code dr oetker");
   });
 });
