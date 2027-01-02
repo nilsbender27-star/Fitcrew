@@ -13,6 +13,7 @@ import { appleEnabled, registerLogin } from "./login";
 import { isOffensive } from "../shared/wordfilter";
 import { apnsEnabled, isApnsToken } from "./apns";
 import { isPushEndpoint, notifyUser, pushEnabled, webPushEnabled, type PushMessage } from "./push";
+import { registerNutrition } from "./nutrition";
 import { blockedIds, isAdmin, registerSafety, unfriendStatements } from "./safety";
 import { checkinOf, hourly, registerFeatures, sendReminders, settingsOf } from "./features";
 import { checkinHint, combineRecovery } from "../shared/checkin";
@@ -1474,6 +1475,7 @@ app.get("/challenges", async (c) => {
 
 // Tagesplaner, Rekorde, Challenges mit Freunden, Körperwerte, Jahresrückblick, Plan-Generator, Export, ...
 const features = registerFeatures(app, { HttpError, body, str, date, numIn, friendIds, visibleOwners, usersById, push, today, publicStr });
+registerNutrition(app, { HttpError, body, str, date, numIn, today });
 registerSafety(app, { HttpError, body, str, push, visibleOwners });
 
 export default {

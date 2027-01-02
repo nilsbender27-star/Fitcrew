@@ -7,6 +7,7 @@ import { type DayData } from "./DayPlanner";
 import CheckinCard from "./Checkin";
 import { RoutineList } from "./Routines";
 import { QuickAddEvent } from "./Calendar";
+import { NutritionTile } from "./Nutrition";
 import { YearReviewButton } from "./YearReview";
 
 type Goal = { id: number; label: string; unit: string; period: string; target: number; value: number; timeShare: number };
@@ -84,6 +85,8 @@ export default function Home({ me, go, notify }: TabProps) {
           )}
         </button>
       </div>
+
+      <NutritionTile go={go} />
 
       <div className="shortcuts">
         <button className={"shortcut" + (strengthToday ? " on" : "")} onClick={() => openPlan("strength")}>

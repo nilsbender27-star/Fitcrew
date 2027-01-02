@@ -11,6 +11,7 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 - **Rekorde:** werden automatisch erkannt (längster Lauf, geschätzte Bestzeiten, Höhenmeter, schwerstes Gewicht pro Übung) und mit einer Mitteilung gefeiert
 - **Challenges mit Freunden:** gegeneinander oder mit gemeinsamem Ziel, nach Schritten, Einheiten, Kilometern, Höhenmetern oder Trainingszeit. Dazu Wochen-Serien, Wochen-Rangliste und Meilenstein-Abzeichen
 - **Statistik (Training → Statistik, auch von „Heute“):** Überblick mit den letzten 30 Tagen im Vergleich zum Vormonat, Volumen pro Woche und allen Übungen mit Bestwerten und Fortschritt in Prozent. Dazu Diagramm pro Übung (Gewicht, geschätztes 1RM, Volumen), 1RM-Rechner, Körperwerte mit Verlauf, Übungsbibliothek, Aufwärm- und Dehnroutinen mit Timer, Verletzungs-Tagebuch (pausiert betroffene Übungen)
+- **Ernährung (Gesundheit → Ernährung, nur für dich sichtbar):** Der Bedarfsrechner nimmt Grundumsatz (Mifflin-St Jeor), Alltag und dein Training der letzten 4 Wochen und macht daraus ein Kalorienziel zum Abnehmen, Halten oder Aufbauen, mit Eiweiß, Kohlenhydraten und Fett. Im Kalorienrechner suchst du rund 100 Lebensmittel (gerundete Richtwerte) oder trägst Werte von der Packung ein, und die App merkt sich, was du isst
 - **Kraft-Log:** einmal eingetragene Übungen merkt sich die App und bietet sie mit den Werten vom letzten Mal zum Antippen an (gleiche Übung in anderer Schreibweise wird zusammengeführt), Pausen-Timer nach jedem Satz, Eintragen per Sprache, geschafftes Training im Feed teilen
 - **Plan:** Plan-Generator aus Ziel und Trainingstagen, Uhrzeit und Dauer pro Einheit, Notizen und Fotos, Freunde zum gemeinsamen Training einladen
 - **Mitteilungen:** Erinnerung vor Einheiten, morgens Tagesüberblick, sonntags um 19 Uhr Wochenbericht mit Vorschau, Einladungen, Rekorde, Challenge-Ergebnisse
@@ -36,6 +37,7 @@ Eine kleine Fitness-App für dich und ein paar Freunde. Garmin ist die Hauptquel
 | Apple Health per Kurzbefehl | `POST /api/hook/health/<geheimer Link>` (`worker/healthHook.ts`) |
 | Erinnerungen | Cron Trigger alle 15 Minuten (`worker/features.ts`) |
 | Neue Features | `worker/features.ts`, `shared/features.ts`, `shared/library.ts` |
+| Bedarf und Kalorien | `worker/nutrition.ts`, `shared/nutrition.ts` |
 | iPhone-App | Capacitor-Hülle mit Health und Push (`ios-app/`, `worker/apns.ts`) |
 | Melden, Blockieren, Konto löschen | `worker/safety.ts` |
 | Login | Cloudflare Access vor der ganzen App (`worker/auth.ts`). Für den App Store vorbereitet: „Mit Apple anmelden“ (`worker/login.ts`) |
