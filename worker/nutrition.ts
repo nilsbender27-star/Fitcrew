@@ -1,10 +1,39 @@
 import type { Hono } from "hono";
 import { addDays } from "../shared/logic";
-import { ACTIVITY, MEALS, NUTRITION_GOALS, SEX, ageOn, basalRate, dailyNeed, trainingKcal, type Activity, type NutritionGoal, type Sex } from "../shared/nutrition";
+import { ACTIVITY, MEALS, NUTRITION_GOALS, SEX, ageOn, basalRate, cleanQuery, dailyNeed, isBarcode, offFoods, trainingKcal, type Activity, type Food, type NutritionGoal, type Sex } from "../shared/nutrition";
 import type { AppEnv } from "./env";
 import type { Helpers } from "./features";
 
 // Bedarfs- und Kalorienrechner. Alles hier sieht nur die Person selbst, es gibt bewusst keine Freigabe für Freunde.
+
+/**
+ * Markenprodukte von Open Food Facts. Der Worker fragt an, nicht das Handy: So erfährt Open Food Facts nur den Suchbegriff.
+ * Erlaubt sind 10 Suchen pro Minute, deshalb nur auf Knopfdruck und mit Zwischenspeicher.
+ */
+async function searchProducts(q: string): Promise<Food[] | null> {
+  const fields = "code,product_name,product_name_de,brands,nutriments,serving_quantity";
+  const barcode = isBarcode(q);
+  const url = barcode
+    ? `https://world.openfoodfacts.org/api/v2/product/${q.replace(/\s/g, "")}?${new URLSearchParams({ fields })}`
+    : `https://search.openfoodfacts.org/search?${new URLSearchParams({ q: `${cleanQuery(q)} countries:"en:germany"`, langs: "de,en", page_size: "30", fields })}`;
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": "FitCrew/1.0", Accept: "application/json" },
+      signal: AbortSignal.timeout(8000),
+      cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": 86400, "404": 3600, "500-599": 0 } },
+    });
+    if (barcode && res.status === 404) return [];
+    if (!res.ok) {
+      console.error("Open Food Facts", res.status);
+      return null;
+    }
+    const data = (await res.json()) as { hits?: unknown; product?: unknown };
+    return offFoods(barcode ? [data.product] : data.hits);
+  } catch (e) {
+    console.error("Open Food Facts", e);
+    return null;
+  }
+}
 
 type ProfileRow = { sex: Sex; birth_date: string; height_cm: number; activity: Activity; training_h: number | null; goal: NutritionGoal };
 
@@ -61,6 +90,14 @@ export function registerNutrition(app: Hono<AppEnv, {}, "/api">, h: Pick<Helpers
       need = dailyNeed({ sex: p.sex, age, heightCm: p.height_cm, weightKg: w.weight_kg, activity: p.activity, goal: p.goal, trainingPerDay: perDay });
     }
     return c.json({ date: d, profile: p, weight: w, need, entries, recent, week });
+  });
+
+  app.get("/nutrition/products", async (c) => {
+    const q = str(c.req.query("q"), "Suchbegriff", 60)!;
+    if (cleanQuery(q).length < 2) throw new HttpError(400, "Gib mindestens zwei Zeichen ein");
+    const products = await searchProducts(q);
+    if (!products) throw new HttpError(503, "Die Markensuche antwortet gerade nicht. Versuch es in einer Minute nochmal.");
+    return c.json({ products });
   });
 
   app.put("/nutrition/profile", async (c) => {

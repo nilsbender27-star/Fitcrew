@@ -30,6 +30,7 @@ const privacy = (env: Env) => page("Datenschutz", `
 <li><b>Apple</b> für die Anmeldung und für Mitteilungen auf dem iPhone. Im Browser laufen Mitteilungen über den Push-Dienst deines Browsers.</li>
 <li><b>Garmin und Strava</b>, nur wenn du sie verbindest. Die Zugangsschlüssel speichern wir verschlüsselt.</li>
 <li><b>Open-Meteo</b> für das Laufwetter, nur wenn du einen Ort angibst. Dein Gerät schickt dafür den auf etwa 1 km gerundeten Standort, wir speichern ihn nicht auf dem Server.</li>
+<li><b>Open Food Facts</b>, nur wenn du nach Markenprodukten suchst. Unser Server schickt dorthin den Suchbegriff oder die Strichcode-Nummer, nicht deinen Namen oder deine IP-Adresse.</li>
 <li><b>Spracheingabe</b> im Kraft-Log verarbeitet dein Gerät oder der Anbieter deines Browsers, bei uns kommt nur der erkannte Text an.</li></ul>
 <p>Einige dieser Anbieter sitzen in den USA oder nutzen Server dort.</p>
 <h2>Wie lange</h2><p>Bis du einzelne Einträge oder dein Konto löschst. Das geht in der App unter Profil → Konto löschen. Dann werden alle deine Daten aus der Datenbank entfernt. In automatischen Sicherungen können sie noch bis zu 30 Tage liegen.</p>

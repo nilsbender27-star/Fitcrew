@@ -205,3 +205,54 @@ export function searchFoods<T extends { name: string }>(list: T[], q: string, ma
   const starts = (f: T) => (fold(f.name).startsWith(words[0]) ? 0 : 1);
   return hits.sort((a, b) => starts(a) - starts(b)).slice(0, max);
 }
+
+// ---------- Markenprodukte aus Open Food Facts ----------
+
+export const isBarcode = (q: string) => /^\d{8,14}$/.test(q.replace(/\s/g, ""));
+
+/** Nur Buchstaben und Ziffern, damit Sonderzeichen nicht als Suchbefehle gelten. */
+export const cleanQuery = (q: string) => q.normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, " ").trim().toLowerCase().slice(0, 60);
+
+const text = (v: unknown): string => {
+  if (typeof v === "string") return v.replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+  if (Array.isArray(v)) return text(v[0]);
+  // Namen kommen je nach Schnittstelle auch pro Sprache
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return text(o.de ?? o.main ?? o.en ?? Object.values(o)[0]);
+  }
+  return "";
+};
+const value = (v: unknown, max: number): number | null => {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= 0 && n <= max ? n : null;
+};
+
+/** Ein Produkt von Open Food Facts als Lebensmittel pro 100 g, oder null ohne brauchbaren Namen oder Kalorien. */
+export function offFood(p: Record<string, unknown>): Food | null {
+  const n = (p.nutriments ?? {}) as Record<string, unknown>;
+  const kj = value(n["energy-kj_100g"], 3800);
+  const kcal = value(n["energy-kcal_100g"], 905) ?? (kj == null ? null : kj / 4.184);
+  const name = text(p.product_name_de) || text(p.product_name);
+  if (!name || kcal == null) return null;
+  // Die Suche liefert Marken als Kennung, z. B. "xx:dr-oetker"
+  const raw = text(p.brands).split(",")[0].trim();
+  const id = raw.replace(/^[a-z]{2}:/, "");
+  const brand = id === id.toLowerCase() ? id.replace(/-/g, " ").replace(/(^| )\p{L}/gu, (x) => x.toUpperCase()) : id;
+  const full = brand && !name.toLowerCase().includes(brand.toLowerCase()) ? `${name} (${brand})` : name;
+  const g = (k: string) => Math.round((value(n[k], 100) ?? 0) * 10) / 10;
+  const serving = value(p.serving_quantity, 1000);
+  return { name: full.slice(0, 80), kcal: Math.round(kcal), protein: g("proteins_100g"), carbs: g("carbohydrates_100g"), fat: g("fat_100g"), portion: serving && serving >= 5 ? Math.round(serving) : 100 };
+}
+
+/** Trefferliste ohne unbrauchbare und doppelte Einträge. */
+export function offFoods(hits: unknown, max = 15): Food[] {
+  const seen = new Set<string>();
+  return (Array.isArray(hits) ? hits : []).flatMap((h) => {
+    const f = h && typeof h === "object" ? offFood(h as Record<string, unknown>) : null;
+    const key = f?.name.toLowerCase() ?? "";
+    if (!f || seen.has(key)) return [];
+    seen.add(key);
+    return [f];
+  }).slice(0, max);
+}
